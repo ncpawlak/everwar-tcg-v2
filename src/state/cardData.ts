@@ -465,6 +465,7 @@ export function createInitialState(rand: () => number = Math.random): GameState 
     oppTurnStatBuffs: {},
     abilityCardsPlayed: 0,
     wingmanUsed: {},
+    turnTags: {},
     enemyDownThisTurn: 0,
     pinnedTargets: {},
     playerHeroLosses: [],

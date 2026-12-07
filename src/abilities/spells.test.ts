@@ -55,17 +55,22 @@ describe('parseSpell', () => {
     ]);
   });
 
-  it('parses every library B-card except the known unimplemented ones', () => {
-    const unimplemented = [
-      '10x Scope',
-      'Wind Adjustments',
-      'Target Designation',
-      'Reinforcement Chopper',
-      'Armor Piercing Rounds',
-      'Battlefield Scavenge',
-    ];
+  it('parses every library B-card except the Continuous ones driven by card hooks', () => {
+    const continuous = ['Target Designation', 'Reinforcement Chopper', 'Battlefield Scavenge'];
     const unparsed = ABILITY_LIBRARY.filter((a) => !parseSpell(a.text)).map((a) => a.name);
-    expect(unparsed.sort()).toEqual([...unimplemented].sort());
+    expect(unparsed.sort()).toEqual([...continuous].sort());
+  });
+
+  it('parses the Battle buff cards', () => {
+    expect(parseSpell(text('10x Scope'))?.steps).toEqual([
+      { kind: 'allyBuff', weaponClass: 'Precision', stat: 'acc', amount: 20, tag: '10x Scope' },
+    ]);
+    expect(parseSpell(text('Armor Piercing Rounds'))?.steps).toEqual([
+      { kind: 'allyBuff', pierce: true, tag: 'Armor Piercing Rounds' },
+    ]);
+    expect(parseSpell(text('Wind Adjustments'))?.steps).toEqual([
+      { kind: 'teamBuff', select: { cardType: 'A', subType: 'Recon' }, stat: 'acc', amount: 20, tag: 'Wind Adjustments' },
+    ]);
   });
 
   it('returns null for wording it does not understand', () => {

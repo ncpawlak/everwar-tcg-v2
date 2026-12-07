@@ -20,6 +20,14 @@
 
 ## [Unreleased]
 
+#### Added
+- Abilities for catalog cards outside the two decklists now work for player and CPU:
+  - Battle Ability Cards: 10x Scope, Wind Adjustments, Armor Piercing Rounds (ignores Armor Bars/Value).
+  - Equipment: Thermal Recon Drone (+10 ACC per enemy Hero), High-Ground Deployment (Recon-only; unarmed attackers can't target), Deployable Cover (auto −40 incoming), Mobile Ammo Carrier (auto extra attack after a damaging hit).
+  - Continuous cards: Target Designation, Reinforcement Chopper, Battlefield Scavenge (auto-resolve at End; "Only 1" limit enforced).
+  - Hero abilities: Holo-Target (turn-long ACC mark), Unconfirmed Kill (auto re-Set on first discard), Forward Intel (sequential deck-top reorder modal).
+- Parse-coverage ratchet lowered to 20 unimplemented lines.
+
 ## [0.10.3] — Side-agnostic combat hooks
 
 #### Added

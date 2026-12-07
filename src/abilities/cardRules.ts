@@ -11,6 +11,7 @@ import { matchesSelector } from './auras';
 import type { AbilityIR } from './abilityIR';
 import { parseSpell } from './spells';
 import { spellUsable } from '../cards/spellEngine';
+import { continuousLimitBlocked } from '../cards/continuousCards';
 
 const has = (card: Card | undefined, re: RegExp) => !!card?.abilities?.some((a) => re.test(a));
 
@@ -32,7 +33,56 @@ export const RULE = {
   eliminateDiscard: (e?: Card) => has(e, /eliminates an enemy Hero, your opponent discards 1 random card/i),
   /** Equipment: the first trip to the GY returns it to the Hand (Wingman). */
   returnsFromGy: (e?: Card) => has(e, /first time this Weapon is sent to the GY, return it to your Hand/i),
+  /** Equipment: +10 ACC to every friendly Hero per enemy Hero (Thermal Recon Drone). */
+  thermalDrone: (e?: Card) => has(e, /All Heroes on your field gain \+\d+ ACC for each Hero on your opponent's field/i),
+  /** Equipment: unarmed enemy Heroes can't target the bearer (High-Ground Deployment). */
+  highGround: (e?: Card) => has(e, /cannot be targeted for attacks by Heroes that are not equipped with a Weapon/i),
+  /** Equipment: destroy to cut incoming damage by 40 (Deployable Cover). */
+  deployableCover: (e?: Card) => has(e, /would take incoming damage, you can destroy this card, then reduce that incoming damage by \d+/i),
+  /** Equipment: destroy after a damaging hit for 1 extra attack (Mobile Ammo Carrier). */
+  ammoCarrier: (e?: Card) => has(e, /after a Hero you control rolls a Successful Hit and deals damage, you can destroy this card/i),
+  /** Hero: "Holo-Target" — mark an enemy for +10 ACC from your Heroes. */
+  holoTarget: (c?: Card) => has(c, /^Holo-Target:/i),
+  /** Hero: "Unconfirmed Kill" — first Hand→GY trip Normal Sets it. */
+  unconfirmedKill: (c?: Card) => has(c, /^Unconfirmed Kill:/i),
+  /** Hero: "Forward Intel" — look at the top 3 and reorder on Normal Set. */
+  forwardIntel: (c?: Card) => has(c, /^Forward Intel:/i),
 };
+
+/** Equipment text "Can only be equipped to <Family?> <Class> Heroes" → the
+ *  required words (e.g. ["Human", "Recon"]), or null when unrestricted. */
+export function equipRestriction(e?: Card): string[] | null {
+  for (const a of e?.abilities ?? []) {
+    const m = /Can only be equipped to ([\w\s-]+?) Heroes/i.exec(a);
+    if (m) return m[1].trim().split(/\s+/);
+  }
+  return null;
+}
+
+/** Does Hero `hero` satisfy Equipment `e`'s "Can only be equipped to …" clause? */
+export function equipAllowedOn(e: Card | undefined, hero: Card | undefined): boolean {
+  const req = equipRestriction(e);
+  if (!req) return true;
+  if (!hero) return false;
+  const traits = [hero.subType, hero.allegiance, ...hero.name.split(/\s+/)]
+    .filter(Boolean)
+    .map((t) => String(t).toLowerCase());
+  // Every Hero in the catalog is Human (see Domination), so "Human" always holds.
+  return req.every((w) => w.toLowerCase() === 'human' || traits.includes(w.toLowerCase()));
+}
+
+/** Thermal Recon Drone: ACC each of `side`'s Heroes gains. */
+export function thermalDroneAcc(s: GameState, side: Side): number {
+  const drones = sideHeroes(s, side).filter((h) => RULE.thermalDrone(equipOf(s, side, h.slot))).length;
+  if (!drones) return 0;
+  return drones * 10 * sideHeroes(s, side === 'player' ? 'opponent' : 'player').length;
+}
+
+/** High-Ground Deployment: can the Hero in `atkSlot` target the one in `defSlot`? */
+export function highGroundAllows(s: GameState, defSide: Side, defSlot: SlotId | OppSlotId, atkSlot: SlotId | OppSlotId): boolean {
+  if (!RULE.highGround(equipOf(s, defSide, defSlot))) return true;
+  return equipOf(s, defSide === 'player' ? 'opponent' : 'player', atkSlot)?.subType === 'Weapon';
+}
 
 type Side = 'player' | 'opponent';
 
@@ -163,6 +213,8 @@ export function abilityCardBlocked(s: GameState, card: Card): string | null {
  *  text isn't a parsed spell are never blocked here. */
 export function abilityCardUnusable(s: GameState, card: Card, side: Side = 'player'): string | null {
   if (card.type !== 'B') return null;
+  const limit = continuousLimitBlocked(s, side, card);
+  if (limit) return `${card.name}: ${limit}`;
   const ir = parseSpell(card.effect);
   if (!ir || spellUsable(s, side, ir, card.id)) return null;
   return `${card.name}: no applicable cards — it can't be played now`;

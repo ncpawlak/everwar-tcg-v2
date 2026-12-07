@@ -95,6 +95,13 @@ function planOne(s: GameState, side: Side, sourceId: CardId, ir: AbilityIR, d: D
       const picks = [...targets].sort((a, b) => (foe[b]?.dmg ?? 0) - (foe[a]?.dmg ?? 0)).slice(0, maxTargets(ir));
       return picks.length ? plan(picks) : null;
     }
+    case 'markEnemy': {
+      // Mark the toughest-to-hit enemy any ready attacker can reach.
+      if (!heroesOf(s, side).some((h) => canAttack(s, side, h.id))) return null;
+      const foeSide = otherSide(side);
+      const best = [...targets].sort((a, b) => heroValue(cardsOf(s, foeSide)[b]) - heroValue(cardsOf(s, foeSide)[a]))[0];
+      return best ? plan([best]) : null;
+    }
     case 'forceTarget': {
       const sturdy = self.cur >= self.max * 0.6;
       const enough = heroesOf(s, side).length >= (ir.cost?.kind === 'destroyOtherAlly' ? 3 : 2);

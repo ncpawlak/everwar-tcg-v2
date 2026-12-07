@@ -107,7 +107,7 @@ export interface OpponentHandToReplenEffect {
 }
 
 /** "look at the top N cards of your Deck, then return them to the top of your
- *  Deck in any order" (Forward Intel). Parsed only — needs a reorder UI. */
+ *  Deck in any order" (Forward Intel). Resolved by the On-Set reorder pick. */
 export interface PeekDeckTopEffect {
   kind: 'peekDeckTop';
   count: number;
@@ -149,7 +149,7 @@ export interface ArmorBarsLockEffect {
 }
 
 /** "select 1 enemy Hero; Heroes you control gain +N STAT when attacking that
- *  Hero" (Holo-Target). Parsed only. */
+ *  Hero" (Holo-Target). Mark lasts the current turn. */
 export interface MarkEnemyEffect {
   kind: 'markEnemy';
   stat: AuraStat;

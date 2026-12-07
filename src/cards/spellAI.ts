@@ -4,16 +4,19 @@
  * random (but never wastes a card); Normal/Hard pick by card value.
  */
 
-import type { CardId, Difficulty, GameState } from '../state/types';
+import type { CardId, Difficulty, GameState, OppSlotId, SlotId } from '../state/types';
 import { tutorPicks, type SpellIR, type SpellStep } from '../abilities/spells';
 import { cardValue, equipValue, heroValue } from '../ai/opponentAI';
-import { cardsOf, equipAt, heroesOf, otherSide, pileOf, type Side } from './sideView';
+import { heroCanAttack } from '../state/combatStats';
+import { cardsOf, equipAt, heroesOf, otherSide, pileOf, slotOfHero, type Side } from './sideView';
 import {
+  allyBuffOptions,
   handOptions,
   recoverOptions,
   sendOwnHeroOptions,
   standoffEnemies,
   standoffOwnOptions,
+  teamBuffTargets,
   tutorSelector,
   type StepChoice,
 } from './spellEngine';
@@ -84,8 +87,16 @@ export function cpuSpellPick(
       return bestSendOwnHero(s, side, ir, options);
     case 'sendFromHand':
       return argBest(options, (id) => -heroValue(own[id]));
+    case 'allyBuff':
+      return pick((id) => (readyToAttack(s, side, id) ? 1000 : 0) + heroValue(own[id]));
   }
   return options[0];
+}
+
+/** Can `side`'s Hero `id` still attack this turn? */
+function readyToAttack(s: GameState, side: Side, id: CardId): boolean {
+  const slot = slotOfHero(s, side, id);
+  return !!slot && heroCanAttack(s, side, slot as SlotId | OppSlotId);
 }
 
 /** Normal/Hard only cast a (usable) spell when it's actually worth it: every
@@ -104,6 +115,10 @@ export function cpuSpellWorthIt(s: GameState, side: Side, ir: SpellIR, spellId: 
     } else if (step.kind === 'standoff') {
       const best = bestStandoff(s, side);
       if (!best || (difficulty === 'hard' ? best.gain <= 0 : best.gain < -5)) return false;
+    } else if (step.kind === 'allyBuff') {
+      if (!allyBuffOptions(s, side, step).some((id) => readyToAttack(s, side, id))) return false;
+    } else if (step.kind === 'teamBuff') {
+      if (!teamBuffTargets(s, side, step).some((id) => readyToAttack(s, side, id))) return false;
     } else if (step.kind === 'recoverSentLastTurn') {
       const back = recoverOptions(s, side, step.select);
       const send = ir.steps.find((st): st is Extract<SpellStep, { kind: 'sendFromHand' }> => st.kind === 'sendFromHand');

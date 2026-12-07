@@ -50,7 +50,14 @@ export type SpellStep =
    *  Hand" — optional; declining ends the spell. */
   | { kind: 'recoverSentLastTurn'; select: DeckCardSelector }
   /** "send a <X> Hero from your Hand to the GY" */
-  | { kind: 'sendFromHand'; select: DeckCardSelector; to: 'graveyard' | 'replen' };
+  | { kind: 'sendFromHand'; select: DeckCardSelector; to: 'graveyard' | 'replen' }
+  /** "Select 1 Hero you control [equipped with a <X> Weapon]. That Hero gains
+   *  +N STAT / That Hero's attacks ignore Armor Bars and Armor Value until the
+   *  end of your turn. [Only 1 "<tag>" Ability can be used on a Hero at once.]" */
+  | { kind: 'allyBuff'; weaponClass?: string; stat?: 'acc' | 'dmg'; amount?: number; pierce?: boolean; tag?: string }
+  /** "<X> Heroes you control gain +N STAT until the end of your turn. [Only 1
+   *  "<tag>" Ability can be used per turn.]" */
+  | { kind: 'teamBuff'; select: DeckCardSelector; stat: 'acc' | 'dmg'; amount: number; tag?: string };
 
 export interface SpellIR {
   /** Mandatory Hand cost paid first: the player picks the card. */
@@ -147,6 +154,35 @@ function parseClause(clause: string, first: boolean, ir: SpellIR): boolean {
     last.restTo = /GY/i.test(m[1]) ? 'graveyard' : 'replen';
     return true;
   }
+  if ((m = t.match(/^Select 1 Hero you control(?: equipped with an? (\w+) Weapon)?$/i))) {
+    ir.steps.push({ kind: 'allyBuff', ...(m[1] ? { weaponClass: m[1] } : {}) });
+    return true;
+  }
+  if (last?.kind === 'allyBuff' && !last.stat && !last.pierce) {
+    if ((m = t.match(/^That Hero gains \+(\d+) (ACC|DMG) until the end of your turn$/i))) {
+      last.stat = m[2].toLowerCase() as 'acc' | 'dmg';
+      last.amount = +m[1];
+      return true;
+    }
+    if (/^That Hero's attacks ignore Armor Bars and Armor Value until the end of your turn$/i.test(t)) {
+      last.pierce = true;
+      return true;
+    }
+  }
+  if (last?.kind === 'allyBuff' && !last.tag && (m = t.match(/^Only 1 "([^"]+)" Ability can be used on a Hero at once$/i))) {
+    last.tag = m[1];
+    return true;
+  }
+  if ((m = t.match(/^(?:(.+?) )?Heroes you control gain \+(\d+) (ACC|DMG) until the end of your turn$/i))) {
+    const select = m[1] ? heroSelector(m[1]) : { cardType: 'A' as const };
+    if (!select) return false;
+    ir.steps.push({ kind: 'teamBuff', select, stat: m[3].toLowerCase() as 'acc' | 'dmg', amount: +m[2] });
+    return true;
+  }
+  if (last?.kind === 'teamBuff' && !last.tag && (m = t.match(/^Only 1 "([^"]+)" Ability can be used per turn$/i))) {
+    last.tag = m[1];
+    return true;
+  }
   if ((m = t.match(/^Select 1 (.+?) Hero you control$/i))) {
     const ally = heroSelector(m[1]);
     if (!ally) return false;
@@ -206,7 +242,9 @@ export function parseSpell(text: string | undefined): SpellIR | null {
             ? st.destroyBoth
             : st.kind === 'revealHeroes'
               ? st.toGy !== undefined
-              : true,
+              : st.kind === 'allyBuff'
+                ? !!st.stat || !!st.pierce
+                : true,
     );
   const out = ok ? ir : null;
   cache.set(text, out);

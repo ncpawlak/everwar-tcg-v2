@@ -66,6 +66,23 @@ export function sentToGyLastTurn(s: GameState, side: Side): CardId[] {
   return pileOf(s, side, 'graveyard').filter((id) => turns[id] === s.turn - 1);
 }
 
+/** Is turn-stamped flag `key` set for the current turn? */
+export const taggedThisTurn = (s: GameState, key: string): boolean => s.turnTags?.[key] === s.turn;
+
+/** Stamp flag `key` with the current turn. */
+export const tagPatch = (s: GameState, key: string): Partial<GameState> => ({ turnTags: { ...s.turnTags, [key]: s.turn } });
+
+/** The "until the end of your turn" stat-buff map for `side`. */
+export const turnBuffKey = (side: Side) => (side === 'player' ? 'turnStatBuffs' : 'oppTurnStatBuffs') as 'turnStatBuffs' | 'oppTurnStatBuffs';
+
+/** Add a turn buff of `amount` `stat` to each of `ids` on `side`. */
+export function turnBuffPatch(s: GameState, side: Side, ids: readonly CardId[], stat: 'acc' | 'dmg', amount: number): Partial<GameState> {
+  const key = turnBuffKey(side);
+  const buffs = { ...(s[key] ?? {}) };
+  for (const id of ids) buffs[id] = { ...buffs[id], [stat]: (buffs[id]?.[stat] ?? 0) + amount };
+  return { [key]: buffs } as Partial<GameState>;
+}
+
 /**
  * Accumulates a state patch over a base state. `s` is always the base with the
  * patch applied, so sequential edits compose; `patch` is what to `set()`.
