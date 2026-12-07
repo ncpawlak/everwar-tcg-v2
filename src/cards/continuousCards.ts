@@ -12,7 +12,7 @@ const text = (c?: Card) => c?.effect ?? '';
 
 export const CONT = {
   /** Target Designation: mill the enemy's top card on an elimination (1/turn). */
-  targetDesignation: (c?: Card) => /when you eliminate an enemy Hero, send the top card of your opponent's Deck to the GY/i.test(text(c)),
+  targetDesignation: (c?: Card) => /when you (?:destroy or )?eliminate an enemy Hero, send the top card of your opponent's Deck to the GY/i.test(text(c)),
   /** Reinforcement Chopper: 1 counter per turn; at 3, tutor a Coalition Special Hero. */
   chopper: (c?: Card) => /place 1 counter on this card\. When this card reaches (\d+) counters, draw the top (\w+) Special Hero/i.test(text(c)),
   /** Battlefield Scavenge: add the top Replen card to Hand (1/turn); destroyed at 2 counters. */

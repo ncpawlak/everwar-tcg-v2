@@ -28,6 +28,9 @@
   - Hero abilities: Holo-Target (turn-long ACC mark), Unconfirmed Kill (auto re-Set on first discard), Forward Intel (sequential deck-top reorder modal).
 - Parse-coverage ratchet lowered to 20 unimplemented lines.
 
+#### Changed
+- Card text aligned with the Set 1 sheet: Target Designation reads "destroy or eliminate" (matching its rule), Subzero Marksman's ability renamed "Echo Target Acquired", Shadow Hack now reads "Disturb 1 card from your opponent's Deck" (same effect).
+
 ## [0.10.3] — Side-agnostic combat hooks
 
 #### Added
