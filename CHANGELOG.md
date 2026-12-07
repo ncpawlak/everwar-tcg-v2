@@ -20,6 +20,21 @@
 
 ## [Unreleased]
 
+## [0.10.1] — Shared On-Set engine
+
+#### Added
+- **Shared On-Set engine** (`src/cards/onSetEngine.ts`). "When this Hero is Set" and "used as material" abilities resolve through one code path for the player and the CPU.
+- The CPU now gets Extra Baggage (draw on Replen Set) and Stay Armed (equip a Weapon from the Deck, then Disturb).
+- The player now gets Shadow Hack: when a Jackal Infiltrator is used as material to Replen Set a "Jackal" Hero, you are offered to send it to the GY and mill the CPU's top card to its Replen.
+- Tests: CPU-side engine tests (`onSetEngine.test.ts`) and a player Shadow Hack store test.
+
+#### Fixed
+- The CPU's Domination destroyed every non-Special Hero regardless of material count; it now uses the same victim rule as the player's.
+
+#### Changed
+- `PendingSummon` carries `materialIds` so material triggers know which Heroes were tributed.
+- Removed `onSetNeedsChoice` / `onSetChoiceOptions` from `src/abilities/onSet.ts` (superseded by the engine).
+
 ## [0.10.0] — Shared card library: one spell engine for both sides
 
 #### Added

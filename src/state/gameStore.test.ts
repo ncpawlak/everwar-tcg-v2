@@ -209,7 +209,7 @@ describe('P2-S02/S08 game store actions', () => {
     expect(s.board.C1).toBeNull(); // linked C tributed too
     expect(s.replen).toEqual(expect.arrayContaining(['card-hero-1', 'card-hero-17', 'card-equipment-1']));
     expect(s.pendingTribute).toBeNull();
-    expect(s.pendingSummon).toEqual({ cardId: 'card-hero-40', setKind: 'replen', materials: 2 });
+    expect(s.pendingSummon).toMatchObject({ cardId: 'card-hero-40', setKind: 'replen', materials: 2 });
     expect(s.hand).toContain('card-hero-40'); // not placed until a slot is picked
 
     // Pick an open slot — now the card is summoned there.
@@ -356,7 +356,7 @@ describe('P2-S02/S08 game store actions', () => {
     expect(store.getState().pendingTribute).toEqual({ cardId: 'card-hero-40' });
 
     store.getState().confirmTributeSummon(['A1', 'A2']); // frees A1 and A2
-    expect(store.getState().pendingSummon).toEqual({ cardId: 'card-hero-40', setKind: 'replen', materials: 2 });
+    expect(store.getState().pendingSummon).toMatchObject({ cardId: 'card-hero-40', setKind: 'replen', materials: 2 });
 
     // A freed slot is now a legal target.
     store.getState().placePendingSummon('A1');
@@ -2230,7 +2230,7 @@ describe('set permissions in the store', () => {
     const s = store.getState();
     expect(s.board.A1).toBeNull();
     expect(s.replen).toContain('card-hero-1');
-    expect(s.pendingSummon).toEqual({ cardId: 'card-hero-52', setKind: 'replen', materials: 1 });
+    expect(s.pendingSummon).toMatchObject({ cardId: 'card-hero-52', setKind: 'replen', materials: 1 });
   });
 
   it('Rapid Deployment: Riko is Normal Set straight into a slot', () => {
@@ -2245,6 +2245,33 @@ describe('set permissions in the store', () => {
     store.getState().dropCard('card-hero-43', 'A1');
     expect(store.getState().board.A1).toBe('card-hero-43');
     expect(store.getState().pendingTribute).toBeNull();
+  });
+
+  it('Shadow Hack: a Jackal Infiltrator used to Replen Set a Jackal offers to mill the CPU', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const [hack, other, king] = ['card-hero-34', 'card-hero-1', 'card-hero-48'];
+    const store = createGameStore({
+      ...base,
+      hand: [king],
+      deck: base.deck.filter((id) => ![hack, other, king].includes(id)),
+      board: { ...base.board, A1: hack, A2: other },
+      phase: 'main',
+    });
+    store.getState().beginDrag(king);
+    store.getState().dropCard(king, 'A3');
+    store.getState().confirmTributeSummon(['A1', 'A2']);
+    store.getState().placePendingSummon('A3');
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    expect(store.getState().abilityPrompt).toMatchObject({ cardId: hack, abilityName: 'Shadow Hack' });
+    const oppDeck = store.getState().opponentDeck;
+    store.getState().resolveAbilityPrompt(true);
+    const s = store.getState();
+    expect(s.graveyard).toContain(hack);
+    expect(s.replen).not.toContain(hack);
+    expect(s.opponentReplen).toEqual([oppDeck[oppDeck.length - 1]]);
+    expect(s.opponentDeck).toHaveLength(oppDeck.length - 1);
+    vi.useRealTimers();
   });
 });
 describe('B-card spells', () => {

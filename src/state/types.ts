@@ -281,6 +281,8 @@ export interface PendingSummon {
   setKind?: 'replen' | 'commit';
   /** Number of materials used, for "up to the number of materials" effects. */
   materials?: number;
+  /** The material Heroes' ids, for used-as-material triggers (Shadow Hack). */
+  materialIds?: CardId[];
   /** The materials satisfied a "can attack during the turn this Hero is Set"
    *  ability (Shock Deployment). */
   setTurnAttack?: boolean;
