@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react';
 import { useGameStore } from '../state/useGameStore';
-import type { Difficulty } from '../state/types';
+import { otherDeck, PLAYABLE_DECKS } from '../state/cardData';
+import type { DeckId, Difficulty } from '../state/types';
 
 const OPTIONS: { id: Difficulty; label: string; blurb: string }[] = [
   { id: 'easy', label: 'Easy', blurb: 'One card of each type per turn. Random attacks. Never mulligans.' },
@@ -16,16 +17,46 @@ const OPTIONS: { id: Difficulty; label: string; blurb: string }[] = [
   },
 ];
 
-/** Start screen: pick the CPU difficulty. The opening deal waits on it. */
+/** Start screen: pick your deck (the CPU plays the other), then the CPU
+ *  difficulty. The opening deal waits on both. */
 export function StartScreen() {
   const difficulty = useGameStore((s) => s.difficulty);
+  const deckId = useGameStore((s) => s.playerDeckId);
   const choose = useGameStore((s) => s.chooseDifficulty);
+  const chooseDeck = useGameStore((s) => s.chooseDeck);
   if (difficulty) return null;
+  if (!deckId) {
+    return (
+      <div data-ui-overlay style={BACKDROP_STYLE}>
+        <div style={PANEL_STYLE}>
+          <div style={TITLE_STYLE}>EVERWAR</div>
+          <div style={SUB_STYLE}>Choose your deck — the opponent plays the other</div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {(Object.keys(PLAYABLE_DECKS) as DeckId[]).map((id) => {
+              const d = PLAYABLE_DECKS[id];
+              return (
+                <button key={id} type="button" onClick={() => chooseDeck(id)} style={OPTION_STYLE}>
+                  <span style={{ fontSize: 16, fontWeight: 800, color: '#ffd66b' }}>
+                    {d.name} <span style={{ fontSize: 12, fontWeight: 600, color: '#8b95a3' }}>· {d.allegiance}</span>
+                  </span>
+                  <span style={{ fontSize: 12, color: '#aab4c0', marginTop: 3 }}>{d.blurb}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  const mine = PLAYABLE_DECKS[deckId];
+  const theirs = PLAYABLE_DECKS[otherDeck(deckId)];
   return (
     <div data-ui-overlay style={BACKDROP_STYLE}>
       <div style={PANEL_STYLE}>
         <div style={TITLE_STYLE}>EVERWAR</div>
-        <div style={SUB_STYLE}>Choose opponent difficulty</div>
+        <div style={SUB_STYLE}>
+          {mine.name} vs {theirs.name} — choose opponent difficulty
+        </div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           {OPTIONS.map((o) => (
             <button key={o.id} type="button" onClick={() => choose(o.id)} style={OPTION_STYLE}>

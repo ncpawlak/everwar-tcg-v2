@@ -1,4 +1,4 @@
-import type { Card, CardId, CardType, EquipStats, GameState, Rarity, SlotId } from './types';
+import type { Card, CardId, CardType, DeckId, EquipStats, GameState, Rarity, SlotId } from './types';
 import { shuffleArray } from './shuffle';
 
 /** The three typed families, in canonical order. A = Hero, B = Ability, C = Equipment. */
@@ -312,6 +312,27 @@ export const ZERO_HOUR_DECK: readonly DeckEntry[] = [
   { name: "Black Duffle Bag", count: 1 },
 ];
 
+/** Decks offered on the start screen; the CPU plays whichever one the player didn't pick. */
+export const PLAYABLE_DECKS: Record<DeckId, { name: string; allegiance: string; blurb: string; list: readonly DeckEntry[] }> = {
+  'echo-overwatch': {
+    name: 'Echo Overwatch',
+    allegiance: 'Coalition',
+    blurb: 'High-accuracy Echo and Recon shooters, Kodiak as a bodyguard, Snow Viper to finish.',
+    list: ECHO_OVERWATCH_DECK,
+  },
+  'zero-hour': {
+    name: 'Zero Hour',
+    allegiance: 'Dictate',
+    blurb: 'Shield of Zero soaks attacks while Zero Heroes stay untargetable; Gladiator wipes the board.',
+    list: ZERO_HOUR_DECK,
+  },
+};
+
+/** The deck the CPU plays when the player picks `id`. */
+export function otherDeck(id: DeckId): DeckId {
+  return id === 'echo-overwatch' ? 'zero-hour' : 'echo-overwatch';
+}
+
 /** Rarity accent chosen by Hero level so higher-level Heroes read as rarer. */
 const RARITY_BY_LEVEL: Record<number, Rarity> = { 1: 'Common', 2: 'Rare', 3: 'Epic', 4: 'Legendary' };
 
@@ -503,18 +524,30 @@ export function createEmptyOppCBoard(): GameState['opponentCBoard'] {
   return { OC1: null, OC2: null, OC3: null, OC4: null };
 }
 
-/** A fresh game state: full catalog, shuffled player draw pile (`playerDeck`,
- *  default Echo Overwatch), empty board, no drag. `rand` is injectable so tests
- *  can seed a deterministic shuffle. */
+/** Both sides' card lookups, draw piles and the CPU's opening hand, built from
+ *  the two decklists. Used at startup and again when the player picks a deck. */
+export function createDeckState(
+  playerDeck: readonly DeckEntry[],
+  opponentDecklist: readonly DeckEntry[],
+  rand: () => number = Math.random,
+): Pick<GameState, 'cardsById' | 'deck' | 'opponentCards' | 'opponentDeck' | 'opponentHand'> {
+  const { cardsById, deck } = createInitialCards(rand, playerDeck);
+  const oppDeck = createOpponentDeck(rand, opponentDecklist);
+  const opponentDeck = [...oppDeck.deck];
+  const opponentHand = opponentDeck.splice(opponentDeck.length - OPENING_HAND_SIZE, OPENING_HAND_SIZE).reverse();
+  return { cardsById, deck, opponentCards: oppDeck.cards, opponentDeck, opponentHand };
+}
+
+/** A fresh game state: full catalog, shuffled draw piles (`playerDeck` default
+ *  Echo Overwatch, `opponentDecklist` default Zero Hour), empty board, no drag.
+ *  `rand` is injectable so tests can seed a deterministic shuffle. */
 export function createInitialState(
   rand: () => number = Math.random,
   playerDeck: readonly DeckEntry[] = ECHO_OVERWATCH_DECK,
+  opponentDecklist: readonly DeckEntry[] = ZERO_HOUR_DECK,
 ): GameState {
-  const { cardsById, deck } = createInitialCards(rand, playerDeck);
+  const { cardsById, deck, opponentCards, opponentDeck, opponentHand } = createDeckState(playerDeck, opponentDecklist, rand);
   const { opponentBoard } = createInitialOpponents();
-  const oppDeck = createOpponentDeck(rand);
-  const opponentDeck = [...oppDeck.deck];
-  const opponentHand = opponentDeck.splice(opponentDeck.length - OPENING_HAND_SIZE, OPENING_HAND_SIZE).reverse();
   return {
     cardsById,
     deck,
@@ -558,6 +591,7 @@ export function createInitialState(
     winner: null,
     notice: null,
     difficulty: null,
+    playerDeckId: null,
     mulligan: null,
     oppGySentTurn: {},
     playerGySentTurn: {},
@@ -570,7 +604,7 @@ export function createInitialState(
     phase: 'draw',
     activePlayer: 'player',
     phaseAnnounce: 0,
-    opponentCards: oppDeck.cards,
+    opponentCards,
     opponentBoard,
     opponentGraveyard: [],
     opponentDeck,

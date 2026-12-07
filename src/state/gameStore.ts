@@ -1,7 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Card, CardId, CardType, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, SpellMemo, Vec3 } from './types';
+import type { Card, CardId, CardType, DeckId, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
-import { createInitialState, OPENING_HAND_SIZE } from './cardData';
+import { createDeckState, createInitialState, OPENING_HAND_SIZE, otherDeck, PLAYABLE_DECKS } from './cardData';
 import { cheapestHandCard, equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
 import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind, setThisTurn, equipStandsAlone } from '../board/slotRules';
 import { shuffleArray } from './shuffle';
@@ -305,6 +305,9 @@ export interface GameActions {
   beginDrawPhase: () => void;
   /** Start screen: lock in the CPU difficulty (first pick wins). */
   chooseDifficulty: (d: Difficulty) => void;
+  /** Start screen: pick the player's deck (first pick wins, before the
+   *  difficulty). Rebuilds both draw piles; the CPU gets the other deck. */
+  chooseDeck: (id: DeckId) => void;
   /** After the opening deal: open the Keep/Mulligan prompt (once per game). */
   offerMulligan: () => void;
   /**
@@ -2509,6 +2512,13 @@ export function createGameStore(
     beginDrawPhase: () => goToPhase('draw'),
 
     chooseDifficulty: (d) => set((s) => (s.difficulty ? s : { difficulty: d })),
+
+    chooseDeck: (id) =>
+      set((s) =>
+        s.playerDeckId || s.difficulty
+          ? s
+          : { playerDeckId: id, ...createDeckState(PLAYABLE_DECKS[id].list, PLAYABLE_DECKS[otherDeck(id)].list) },
+      ),
 
     offerMulligan: () => set((s) => (s.mulligan === null && s.phaseAnnounce === 0 ? { mulligan: 'offer' } : s)),
 
