@@ -3,7 +3,7 @@ import type { Card, CardId, CardType, DiceState, Difficulty, GameState, OppBSlot
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createInitialState, OPENING_HAND_SIZE } from './cardData';
 import { cardValue, cheapestHandCard, equipValue, heroValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
-import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind, setThisTurn } from '../board/slotRules';
+import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind, setThisTurn, equipStandsAlone } from '../board/slotRules';
 import { shuffleArray } from './shuffle';
 import {
   effectiveStats,
@@ -33,7 +33,7 @@ import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
-import { RULE, abilityCardUnusable, echoLeadPenalty, isTargetable, legalTargets, playerAbilityCardBlocked, sideHeroes } from '../abilities/cardRules';
+import { RULE, abilityCardUnusable, echoLeadPenalty, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, sideHeroes, wrongWindowNotice } from '../abilities/cardRules';
 import { matchesDeckSelector, parseSpell, spellCostOptions, tutorPicks, type DeckCardSelector, type SpellIR, type SpellStep } from '../abilities/spells';
 import { onSetAbilities, onSetNeedsChoice, onSetChoiceOptions, dominationVictims } from '../abilities/onSet';
 import type { SetKind } from '../abilities/abilityIR';
@@ -1481,7 +1481,7 @@ export function createGameStore(
         const s = get();
         const card = s.opponentCards[cardId];
         if (!card || card.type !== 'B') return null;
-        if (((card.timing ?? '').toLowerCase() === 'battle') !== (window === 'battle')) return null;
+        if (playWindow(card) !== window) return null;
         const d = cpuDifficulty();
         const pick = <T,>(xs: T[], value: (x: T) => number): T =>
           d === 'easy'
@@ -2483,10 +2483,15 @@ export function createGameStore(
         if (slotId) get().placePendingSummon(slotId);
         return;
       }
-      // Cards may only be set during the Main phase.
+      // Battle-timed Ability Cards are played in your Battle phase; every
+      // other card only during Main.
+      if (card && slotId !== null && s.phase !== playWindow(card) && (s.phase === 'main' || s.phase === 'battle')) {
+        set({ dragging: null, notice: makeNotice(wrongWindowNotice(card)) });
+        return;
+      }
       if (
-        s.phase === 'main' &&
         card &&
+        playerCanPlayNow(s, card) &&
         slotId !== null &&
         canDropCard(s.board, s.cardsById, slotId, card, s)
       ) {
@@ -2510,14 +2515,18 @@ export function createGameStore(
 
     autoPlaceCard: (cardId) => {
       const s = get();
-      // Quick-set is Main-phase only and never interrupts an active drag or a
+      // Quick-set only in the card's play window (Main, or Battle for
+      // Battle-timed Ability Cards), and never interrupts an active drag or a
       // tribute already in progress (material picker open, or awaiting a slot).
-      if (s.activePlayer !== 'player') return;
-      if (s.phase !== 'main' || s.dragging !== null) return;
+      if (s.activePlayer !== 'player' || s.dragging !== null) return;
       if (s.pendingTribute !== null || s.pendingSummon !== null) return;
       if (!s.hand.includes(cardId)) return;
       const card = s.cardsById[cardId];
       if (!card) return;
+      if (!playerCanPlayNow(s, card)) {
+        if (s.phase === 'main' || s.phase === 'battle') set({ notice: makeNotice(wrongWindowNotice(card)) });
+        return;
+      }
       // A tribute-summon card can't just drop into a slot — open material
       // selection (if affordable). The target slot is picked afterward, so no
       // board slot needs to be free right now.
@@ -2527,7 +2536,7 @@ export function createGameStore(
         return;
       }
       // Next available legal slot in board order; do nothing if there is none.
-      const target = validTargetSlots(s.board, card.type)[0];
+      const target = validTargetSlots(s.board, card.type, equipStandsAlone(card))[0];
       if (!target) return;
       if (card.type === 'B' && abilityCardGated(card)) return;
       commitPlacement(cardId, card.type, target);

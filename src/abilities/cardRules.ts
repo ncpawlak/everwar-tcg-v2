@@ -197,6 +197,24 @@ export function abilityCardUnusable(s: GameState, card: Card, side: Side = 'play
   return `${card.name}: no applicable cards — it can't be played now`;
 }
 
+/** The phase a card is played in: Battle-timed Ability Cards in your Battle
+ *  phase, everything else (Heroes, Equipment, Main/Cont. Ability Cards) in Main. */
+export function playWindow(card: Card): 'main' | 'battle' {
+  return card.type === 'B' && (card.timing ?? '').toLowerCase() === 'battle' ? 'battle' : 'main';
+}
+
+/** True when it's the player's turn and `card`'s play window is the current phase. */
+export function playerCanPlayNow(s: GameState, card: Card): boolean {
+  return s.activePlayer === 'player' && s.phase === playWindow(card);
+}
+
+/** Why `card` can't be played in the current phase. */
+export function wrongWindowNotice(card: Card): string {
+  return playWindow(card) === 'battle'
+    ? `${card.name} is a Battle card — play it during your Battle phase`
+    : `${card.name} can only be played during your Main phase`;
+}
+
 /** Every reason the player can't play Ability Card `card` right now, or null. */
 export function playerAbilityCardBlocked(s: GameState, card: Card): string | null {
   return abilityCardBlocked(s, card) ?? abilityCardUnusable(s, card, 'player');

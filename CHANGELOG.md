@@ -20,6 +20,19 @@
 
 ## [Unreleased]
 
+## [0.9.2] — Battle-phase timing, Equipment placement, test cleanup
+
+#### Added
+- **Battle-phase Ability Cards.** B cards with Battle timing can now be played by the player during their own Battle phase (drag-drop, quick-set, drag highlight); Main-timed cards stay Main-only. Playing in the wrong window shows a notice. New `playWindow` / `playerCanPlayNow` / `wrongWindowNotice` (`cardRules.ts`); the CPU planner shares `playWindow`.
+
+#### Changed
+- **Equipment needs a linked Hero** unless the Equipment's ability text explicitly lets it be placed in an empty column (`equipStandsAlone`, `slotRules.ts`); placement helpers take an optional `standsAlone` flag.
+
+#### Tests
+- Removed two obsolete skipped B-card tests (old pre-v3 slugs; the behaviour is covered by the current Ability Card tests).
+- Re-enabled the pile-ability suite (on-sent prompt, in-pile return) with injected ability text; no skipped tests remain.
+- Added tests for play windows and stand-alone Equipment.
+
 ## [0.9.1] — Gameplay rules fixes
 
 #### Fixed

@@ -10,7 +10,7 @@ import {
 } from './pickMath';
 import { handCardPoses, deckCardPose, graveyardCardPose, replenCardPose, opponentGraveyardCardPose, opponentReplenCardPose } from '../board/layout';
 import { boardCardAt, slotAtPoint, oppSlotAtPoint, oppCardAtPoint } from './hitTest';
-import { resolveLinkedTarget, resolveAttackerSlot, requiresTribute } from '../board/slotRules';
+import { resolveLinkedTarget, resolveAttackerSlot, requiresTribute, equipStandsAlone } from '../board/slotRules';
 import { slotType } from '../state/types';
 import type { CardId, OppCSlotId, OppSlotId, PileSource, SlotId } from '../state/types';
 import { canStrikeWeapon } from '../state/gameStore';
@@ -155,7 +155,7 @@ export function PointerControls() {
           const zone = raw ? slotType(raw) : null;
           hovered = raw && (zone === 'A' || zone === 'C') ? (`A${raw[1]}` as SlotId) : null;
         } else if (dcard) {
-          hovered = resolveLinkedTarget(s.board, raw, dcard.type);
+          hovered = resolveLinkedTarget(s.board, raw, dcard.type, equipStandsAlone(dcard));
         } else {
           hovered = raw;
         }

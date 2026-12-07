@@ -17,7 +17,7 @@ import { slotType } from '../state/types';
 import type { SlotId } from '../state/types';
 import { slotHighlightedForCard } from '../board/slotRules';
 import { pileHasActivatable } from '../abilities/pile';
-import { playerAbilityCardBlocked } from '../abilities/cardRules';
+import { playerAbilityCardBlocked, playerCanPlayNow } from '../abilities/cardRules';
 
 /**
  * The 12 typed placement slots plus the labeled graveyard/replen placeholders.
@@ -33,10 +33,12 @@ export function SlotView() {
   const dragCard = useGameStore((s) =>
     s.dragging ? (s.cardsById[s.dragging.cardId] ?? null) : null,
   );
-  // An Ability Card that can't be played right now lights no slot.
+  // An Ability Card that can't be played right now lights no slot, and no card
+  // lights a slot outside its play window.
   const dragBlocked = useGameStore((s) => {
     const c = s.dragging ? s.cardsById[s.dragging.cardId] : undefined;
-    return c?.type === 'B' && !!playerAbilityCardBlocked(s, c);
+    if (!c) return false;
+    return !playerCanPlayNow(s, c) || (c.type === 'B' && !!playerAbilityCardBlocked(s, c));
   });
   // Heroes Set this turn can't be tribute materials.
   const heroSetTurn = useGameStore((s) => s.heroSetTurn);

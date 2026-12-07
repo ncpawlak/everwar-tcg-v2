@@ -35,14 +35,15 @@ export function resolveLinkedTarget(
   board: GameState['board'],
   rawSlot: SlotId | null,
   cardType: CardType,
+  standsAlone = false,
 ): SlotId | null {
   if (rawSlot === null) return null;
   const zone = slotType(rawSlot);
   if ((cardType === 'A' || cardType === 'C') && (zone === 'A' || zone === 'C')) {
     const target = `${cardType}${rawSlot[1]}` as SlotId;
-    return slotPlaceable(board, target, cardType) ? target : null;
+    return slotPlaceable(board, target, cardType, standsAlone) ? target : null;
   }
-  return slotPlaceable(board, rawSlot, cardType) ? rawSlot : null;
+  return slotPlaceable(board, rawSlot, cardType, standsAlone) ? rawSlot : null;
 }
 
 /**
@@ -71,29 +72,41 @@ export function slotHighlighted(
   board: GameState['board'],
   slotId: SlotId,
   cardType: CardType,
+  standsAlone = false,
 ): boolean {
   const zone = slotType(slotId);
   if ((cardType === 'A' || cardType === 'C') && (zone === 'A' || zone === 'C')) {
     const target = `${cardType}${slotId[1]}` as SlotId;
-    return slotPlaceable(board, target, cardType);
+    return slotPlaceable(board, target, cardType, standsAlone);
   }
-  return slotPlaceable(board, slotId, cardType);
+  return slotPlaceable(board, slotId, cardType, standsAlone);
 }
 
 /**
- * Phase 3 placement gate: a slot may hold a card only when it is empty, its type
+ * Placement gate: a slot may hold a card only when it is empty, its type
  * matches, AND — for a C slot — its linked A slot is already occupied. C cards
  * are supports that attach to a deployed A card, so they cannot be set on an
- * empty column.
+ * empty column unless the Equipment's own ability allows it (`standsAlone`).
  */
 export function slotPlaceable(
   board: GameState['board'],
   slotId: SlotId,
   cardType: CardType,
+  standsAlone = false,
 ): boolean {
   if (!isSlotEmpty(board, slotId) || !slotAcceptsType(slotId, cardType)) return false;
-  if (slotType(slotId) === 'C') return !isSlotEmpty(board, linkedASlot(slotId));
+  if (slotType(slotId) === 'C' && !standsAlone) return !isSlotEmpty(board, linkedASlot(slotId));
   return true;
+}
+
+/** Equipment whose printed ability lets it be placed in a column with no Hero. */
+export function equipStandsAlone(card: Card | undefined): boolean {
+  return (
+    card?.type === 'C' &&
+    !!card.abilities?.some((a) =>
+      /can be (?:placed|set|equipped|played)\b[^.]*\b(?:without (?:a|an equipped) Hero|(?:in|on|to) an? empty (?:column|zone|area))/i.test(a),
+    )
+  );
 }
 
 /** Slots with no card, in iteration order. */
@@ -109,8 +122,9 @@ export function emptySlots(board: GameState['board']): SlotId[] {
 export function validTargetSlots(
   board: GameState['board'],
   cardType: CardType,
+  standsAlone = false,
 ): SlotId[] {
-  return SLOT_IDS.filter((slotId) => slotPlaceable(board, slotId, cardType));
+  return SLOT_IDS.filter((slotId) => slotPlaceable(board, slotId, cardType, standsAlone));
 }
 
 /**
@@ -121,9 +135,10 @@ export function canDrop(
   board: GameState['board'],
   slotId: SlotId | null,
   cardType: CardType,
+  standsAlone = false,
 ): boolean {
   if (slotId === null) return false;
-  return slotPlaceable(board, slotId, cardType);
+  return slotPlaceable(board, slotId, cardType, standsAlone);
 }
 
 /* ─────────────────────────── Tribute summon (levels) ─────────────────────────
@@ -253,7 +268,7 @@ export function slotHighlightedForCard(
     const zone = slotType(slotId);
     return zone === 'A' || zone === 'C';
   }
-  return slotHighlighted(board, slotId, card.type);
+  return slotHighlighted(board, slotId, card.type, equipStandsAlone(card));
 }
 
 /**
@@ -273,5 +288,5 @@ export function canDropCard(
     const zone = slotType(slotId);
     return zone === 'A' || zone === 'C';
   }
-  return canDrop(board, slotId, card.type);
+  return canDrop(board, slotId, card.type, equipStandsAlone(card));
 }

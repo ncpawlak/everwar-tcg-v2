@@ -15,9 +15,10 @@ import {
   slotHighlighted,
   slotHighlightedForCard,
   validTargetSlots,
+  equipStandsAlone,
 } from './slotRules';
 import { createEmptyBoard, createInitialState } from '../state/cardData';
-import type { GameState } from '../state/types';
+import type { Card, GameState } from '../state/types';
 
 const withCards = (occupied: Partial<GameState['board']>): GameState['board'] => ({
   ...createEmptyBoard(),
@@ -65,6 +66,16 @@ describe('P2-S03 slot rules', () => {
     expect(canDrop(b, 'C2', 'C')).toBe(true);
     expect(canDrop(b, 'C1', 'C')).toBe(false);
     expect(validTargetSlots(b, 'C')).toEqual(['C2']);
+  });
+
+  it('Equipment whose ability allows it can be placed on an empty column', () => {
+    const plain = { id: 'e1', type: 'C', abilities: [] } as unknown as Card;
+    const alone = { id: 'e2', type: 'C', abilities: ['This card can be placed in an empty column.'] } as unknown as Card;
+    expect(equipStandsAlone(plain)).toBe(false);
+    expect(equipStandsAlone(alone)).toBe(true);
+    const board = createEmptyBoard();
+    expect(canDropCard(board, {}, 'C1', plain)).toBe(false);
+    expect(canDropCard(board, {}, 'C1', alone)).toBe(true);
   });
 
   it('resolveLinkedTarget maps either linked zone to the card own-type slot', () => {
