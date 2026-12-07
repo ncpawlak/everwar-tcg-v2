@@ -131,7 +131,7 @@ describe('P8 ability parser', () => {
     expect(parseSelector('another "Dictate" Infantry Hero')).toEqual({
       side: 'ally',
       excludeSelf: true,
-      family: 'Dictate',
+      allegiance: 'Dictate',
       subType: 'Infantry',
     });
     expect(parseSelector('"Daybreak Marksman"')).toEqual({ side: 'ally', family: 'Daybreak Marksman' });

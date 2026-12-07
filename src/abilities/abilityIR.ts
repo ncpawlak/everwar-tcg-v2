@@ -20,7 +20,8 @@ export type AuraStat = 'hp' | 'dmg' | 'acc' | 'armor';
  *  - `enemy Heroes`                         → { side: 'enemy' }
  *  - `this Hero`                            → { side: 'ally', self: true }
  * Quoted words (`family`) match as a substring of the card name, so both
- * archetypes ("Echo") and exact cards ("Drone Scout") use the same field.
+ * archetypes ("Echo") and exact cards ("Drone Scout") use the same field. A
+ * quoted allegiance ("Dictate") selects by allegiance instead.
  */
 export interface HeroSelector {
   side: 'ally' | 'enemy';
@@ -242,6 +243,29 @@ export interface CounterEffect {
   setFamily: string;
 }
 
+/** "this Hero can make N additional attack(s) this turn[ for each card
+ *  discarded]" (By Any Means, Sunrise Ambush). `perCost` scales by cost cards. */
+export interface ExtraAttacksEffect {
+  kind: 'extraAttacks';
+  count: number;
+  perCost?: true;
+}
+
+/** "Normal Set the top "<family>" Special Hero from your Deck, then Disturb
+ *  your Deck" (Continuation). */
+export interface SetFromDeckEffect {
+  kind: 'setFromDeck';
+  family: string;
+}
+
+/** "reveal the top N cards of your Deck, Normal Set 1 <selector> Normal Hero
+ *  among them, then send the remaining cards to Replen" (Dictate Call-In). */
+export interface RevealSetFromDeckEffect {
+  kind: 'revealSetFromDeck';
+  count: number;
+  target: HeroSelector;
+}
+
 /** Fallback for ability text no rule models yet. Inert at runtime. */
 export interface UnimplementedEffect {
   kind: 'unimplemented';
@@ -273,6 +297,9 @@ export type AbilityEffect =
   | SetPermissionEffect
   | AttackOnSetTurnEffect
   | CounterEffect
+  | ExtraAttacksEffect
+  | SetFromDeckEffect
+  | RevealSetFromDeckEffect
   | UnimplementedEffect;
 
 /** A pile a card can be sent to / activate from. */
@@ -283,8 +310,10 @@ export type PileKind = 'graveyard' | 'replen';
 export type AbilityCost =
   /** "send N card from your Hand to Replen" */
   | { kind: 'sendHandToReplen'; count: number }
-  /** "discard N card [from your Hand]" — Hand → GY */
-  | { kind: 'discardHand'; count: number }
+  /** "discard [up to] N card [from your Hand]" — Hand → GY */
+  | { kind: 'discardHand'; count: number; upTo?: true }
+  /** "send 1 other <selector> you control to Replen" */
+  | { kind: 'sendAllyToReplen'; target: HeroSelector }
   /** "send N card from your Replen to the GY" */
   | { kind: 'sendReplenToGraveyard'; count: number }
   /** "discard the top card of your Deck" — Deck → GY */

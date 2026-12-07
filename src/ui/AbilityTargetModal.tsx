@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { parseAbility } from '../abilities/parseAbility';
-import { abilityMaxTargets, abilityNeedsTarget, abilityTargetOptions, abilityZones, costPickZone } from '../abilities/activated';
+import { costOptions, costPick, maxTargets, needsTarget, targetOptions } from '../cards/activationEngine';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { FRAME, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
 import type { Card, CardId } from '../state/types';
@@ -9,31 +9,25 @@ import { CardFaceTile, CardThumb, EmptyNote, HeaderReadout, TacButton, TacticalP
 
 /**
  * One- or two-step resolver for activated abilities that need player selection
- * (e.g. Quick Reload, First Aid Kit, Jackal Reinforcement). Opens when
- * `abilityTargeting` is set.
+ * (e.g. Quick Reload, Sunrise Ambush, By Any Means, Dictate Call-In). Opens
+ * when `abilityTargeting` is set. Options and limits come from the shared
+ * activation engine, so they match exactly what the CPU may pick.
  *
- *  - `cost` step: pick the Hand / Replen card the ability's cost moves.
- *  - `target` step: pick the Hero (or Graveyard card) the effect applies to.
+ *  - `cost` step: pick the Hand / Replen / field card(s) the cost moves.
+ *  - `target` step: pick the Hero (or card) the effect applies to.
  *
- * Each step is select-then-confirm: click a card to inspect it (name, stats and
- * full ability text) so the player can read effects that trigger on the move,
- * then Confirm. The cost is only spent when the target is confirmed, so Cancel /
- * backdrop / Escape at either step aborts cleanly. Marked `data-ui-overlay` so
- * PointerControls ignores clicks on it.
+ * Each step is select-then-confirm: click a card to inspect it, then Confirm.
+ * The cost is only spent when the ability resolves, so Cancel aborts cleanly —
+ * except after a reveal (Dictate Call-In), where Cancel / Escape resolves it
+ * with no pick and the revealed cards go to Replen. Marked `data-ui-overlay`
+ * so PointerControls ignores clicks on it.
  */
 export function AbilityTargetModal() {
-  const at = useGameStore((s) => s.abilityTargeting);
-  const cardsById = useGameStore((s) => s.cardsById);
-  const board = useGameStore((s) => s.board);
-  const hand = useGameStore((s) => s.hand);
-  const replen = useGameStore((s) => s.replen);
-  const deck = useGameStore((s) => s.deck);
-  const graveyard = useGameStore((s) => s.graveyard);
-  const opponentBoard = useGameStore((s) => s.opponentBoard);
-  const opponentCards = useGameStore((s) => s.opponentCards);
-  const chooseAbilityCost = useGameStore((s) => s.chooseAbilityCost);
-  const chooseAbilityTargets = useGameStore((s) => s.chooseAbilityTargets);
-  const cancel = useGameStore((s) => s.cancelAbilityTargeting);
+  const s = useGameStore((st) => st);
+  const at = s.abilityTargeting;
+  const chooseAbilityCost = s.chooseAbilityCost;
+  const chooseAbilityTargets = s.chooseAbilityTargets;
+  const cancel = s.cancelAbilityTargeting;
 
   const [picks, setPicks] = useState<CardId[]>([]);
 
@@ -53,29 +47,34 @@ export function AbilityTargetModal() {
   }, [at, cancel]);
 
   if (!at) return null;
-  const source = cardsById[at.sourceCardId];
+  const source = s.cardsById[at.sourceCardId];
   if (!source || !source.abilities) return null;
   const ir = parseAbility(source.abilities[at.abilityIndex]);
+  const lookup = (id: CardId): Card | undefined => s.cardsById[id] ?? s.opponentCards[id];
 
-  const zones = abilityZones({ board, cardsById, hand, replen, deck, graveyard, opponentBoard, opponentCards });
   const isCost = at.step === 'cost';
-  const costZone = costPickZone(ir);
-  const totalSteps = (costZone ? 1 : 0) + (abilityNeedsTarget(ir) ? 1 : 0);
-  const stepNo = isCost || !costZone ? 1 : 2;
-  const title = at.abilityName;
+  const cost = costPick(ir);
+  const reveal = !isCost && ir.effect.kind === 'revealSetFromDeck';
+  const totalSteps = (cost ? 1 : 0) + (needsTarget(ir) ? 1 : 0);
+  const stepNo = isCost || !cost ? 1 : 2;
   const copy = isCost ? costCopy(ir) : targetCopy(ir);
-  const maxPicks = isCost ? 1 : abilityMaxTargets(ir);
-  const subtitle =
-    maxPicks > 1
-      ? `Select up to ${maxPicks} cards, then Confirm to ${copy.verb}.`
-      : `Click a card to inspect it, then Confirm to ${copy.verb}.`;
+  const maxPicks = isCost ? cost?.max ?? 1 : maxTargets(ir);
+  const minPicks = isCost ? cost?.min ?? 1 : 1;
+  const optionIds = isCost ? costOptions(s, 'player', at.sourceCardId, ir) : targetOptions(s, 'player', at.sourceCardId, ir);
+  const tiles = optionIds.map(lookup).filter((c): c is Card => Boolean(c));
 
-  const tiles: Card[] = isCost
-    ? (costZone === 'replen' ? replen : hand).map((id) => cardsById[id]).filter((c): c is Card => Boolean(c))
-    : abilityTargetOptions(ir, zones, at.sourceCardId);
+  let subtitle =
+    maxPicks > 1
+      ? `Select ${minPicks < maxPicks ? `${minPicks === 0 ? 'up to' : `${minPicks}–`}${maxPicks}` : maxPicks} cards, then Confirm to ${copy.verb}.`
+      : `Click a card to inspect it, then Confirm to ${copy.verb}.`;
+  if (reveal && ir.effect.kind === 'revealSetFromDeck') {
+    const revealed = s.deck.slice(Math.max(0, s.deck.length - ir.effect.count));
+    const others = revealed.filter((id) => !optionIds.includes(id)).map((id) => lookup(id)?.name);
+    subtitle = `Revealed the top ${revealed.length} cards. ${tiles.length ? 'Pick 1 to Normal Set; the rest go to Replen.' : 'Nothing can be Set; they all go to Replen.'}${others.length ? ` Also revealed: ${others.join(', ')}.` : ''}`;
+  }
 
   const selected = picks[picks.length - 1] ?? null;
-  const selectedCard = selected ? cardsById[selected] ?? opponentCards[selected] ?? null : null;
+  const selectedCard = selected ? lookup(selected) ?? null : null;
   const pick = (id: CardId) =>
     setPicks((cur) =>
       maxPicks <= 1
@@ -85,15 +84,15 @@ export function AbilityTargetModal() {
           : [...cur, id].slice(-maxPicks),
     );
   const confirm = () => {
-    if (!picks.length) return;
-    if (isCost) chooseAbilityCost(picks[0]);
+    if (picks.length < Math.max(1, minPicks)) return;
+    if (isCost) chooseAbilityCost(picks);
     else chooseAbilityTargets(picks);
   };
 
   return (
     <TacticalPanel
-      kicker={`Activated Ability · ${isCost ? 'Pay Cost' : 'Select Target'}`}
-      title={title}
+      kicker={`Activated Ability · ${isCost ? 'Pay Cost' : reveal ? 'Reveal' : 'Select Target'}`}
+      title={at.abilityName}
       accent="#ffb020"
       onBackdrop={() => cancel()}
       right={<HeaderReadout>{`${stepNo}/${totalSteps}`}</HeaderReadout>}
@@ -101,16 +100,16 @@ export function AbilityTargetModal() {
       footer={
         <>
           <TacButton variant="ghost" onClick={() => cancel()}>
-            Cancel
+            {reveal ? 'Send All to Replen' : 'Cancel'}
           </TacButton>
-          <TacButton disabled={!selected} onClick={confirm}>
+          <TacButton disabled={picks.length < Math.max(1, minPicks)} onClick={confirm}>
             {copy.button}
           </TacButton>
         </>
       }
     >
       {tiles.length === 0 ? (
-        <EmptyNote>{isCost ? 'No cards to pay the cost.' : 'No legal targets.'}</EmptyNote>
+        <EmptyNote>{isCost ? 'No cards to pay the cost.' : reveal ? 'No Hero can be Set.' : 'No legal targets.'}</EmptyNote>
       ) : (
         <TileGrid columns={4}>
           {tiles.map((c) => (
@@ -288,7 +287,11 @@ export function SpellChoiceModal() {
 function costCopy(ir: AbilityIR): { verb: string; button: string } {
   switch (ir.cost?.kind) {
     case 'discardHand':
-      return { verb: 'discard it from your Hand', button: 'Discard' };
+      return { verb: 'discard from your Hand', button: 'Discard' };
+    case 'destroyOtherAlly':
+      return { verb: 'destroy that Hero', button: 'Destroy' };
+    case 'sendAllyToReplen':
+      return { verb: 'send that Hero to Replen', button: 'Send to Replen' };
     case 'sendReplenToGraveyard':
       return { verb: 'send it from your Replen to the GY', button: 'Send to GY' };
     default:
@@ -303,6 +306,8 @@ function targetCopy(ir: AbilityIR): { verb: string; button: string } {
       return { verb: `restore ${ir.effect.amount} HP to it`, button: 'Recover HP' };
     case 'recoverFromGraveyard':
       return { verb: 'send it from your GY to Replen', button: 'Send to Replen' };
+    case 'revealSetFromDeck':
+      return { verb: 'Normal Set it', button: 'Set Hero' };
     case 'enemyStatDebuff':
       return {
         verb: `give them ${ir.effect.amount} ${ir.effect.stat.toUpperCase()} during your opponent's next turn`,

@@ -220,9 +220,9 @@ export interface AbilityTargeting {
   abilityIndex: number;
   abilityName: string;
   step: 'cost' | 'target';
-  /** Hand card staged for the cost during the `target` step; null while still
+  /** Card(s) staged for the cost during the `target` step; empty while still
    *  on the `cost` step (or for costless abilities). */
-  costCardId: CardId | null;
+  costCardIds: CardId[];
 }
 
 /**
@@ -424,8 +424,8 @@ export interface GameState {
   /** An optional counter-threshold ability awaiting the player's yes/no
    *  (Devil Dog Reinforcement), or null. */
   counterPrompt: { cardId: CardId; abilityName: string } | null;
-  /** Stat debuffs the player placed on enemy Heroes that last through the
-   *  opponent's next turn (Heavy Suppression). */
+  /** Stat debuffs a side placed on the other side's Heroes, lasting through
+   *  that opponent's next turn (Heavy Suppression). Keyed by the debuffed Hero. */
   enemyStatDebuffs: Record<CardId, Partial<Record<StatKey, number>>>;
   /** Player Hero enemy attacks must target during the opponent's next turn, if
    *  able (Iron Wall), or null. */

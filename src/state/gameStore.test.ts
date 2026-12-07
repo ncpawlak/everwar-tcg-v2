@@ -1526,6 +1526,53 @@ describe('P8 activated abilities (self stat-buff, discard cost, end-of-turn)', (
   });
 });
 
+describe('Activated abilities through the shared engine (player)', () => {
+  const KING = 'card-hero-48'; // By Any Means
+  const KILLSWITCH = 'card-hero-58'; // Dictate Call-In
+  const base = createInitialState();
+  const dictate = Object.values(base.cardsById).find(
+    (c) => c.type === 'A' && c.allegiance === 'Dictate' && (c.level ?? 1) <= 2 && c.id !== KING,
+  )!;
+  const nonHero = Object.values(base.cardsById).find((c) => c.type === 'B')!;
+
+  it('By Any Means: picks an ally on the field as the cost, sends it to Replen, grants an attack', () => {
+    vi.useFakeTimers();
+    const store = createGameStore({ ...base, phase: 'main', board: { ...base.board, A1: KING, A2: dictate.id } });
+    store.getState().activateAbility(KING, 0);
+    expect(store.getState().abilityTargeting).toMatchObject({ step: 'cost' });
+    store.getState().chooseAbilityCost([dictate.id]);
+    const s = store.getState();
+    expect(s.abilityTargeting).toBeNull();
+    expect(s.board.A2).toBeNull();
+    expect(s.replen).toContain(dictate.id);
+    expect(s.bonusAttacks[KING]).toBe(1);
+    vi.useRealTimers();
+  });
+
+  it('Dictate Call-In: Sets the picked Hero; declining still resolves the reveal', () => {
+    vi.useFakeTimers();
+    const deck = [...base.deck.filter((id) => ![KILLSWITCH, dictate.id, nonHero.id].includes(id)).slice(0, 3), nonHero.id, dictate.id, 'card-x'];
+    const make = () => createGameStore({ ...base, phase: 'main', deck, board: { ...base.board, A1: KILLSWITCH } });
+
+    const picked = make();
+    picked.getState().activateAbility(KILLSWITCH, 1);
+    expect(picked.getState().abilityTargeting).toMatchObject({ step: 'target' });
+    picked.getState().chooseAbilityTargets([dictate.id]);
+    expect(picked.getState().board.A2).toBe(dictate.id);
+    expect(picked.getState().replen).toEqual([nonHero.id, 'card-x']);
+
+    const declined = make();
+    declined.getState().activateAbility(KILLSWITCH, 1);
+    declined.getState().cancelAbilityTargeting();
+    const s = declined.getState();
+    expect(s.abilityTargeting).toBeNull();
+    expect(s.deck).toHaveLength(3);
+    expect(s.replen).toEqual([nonHero.id, dictate.id, 'card-x']);
+    expect(s.usedActivatedAbilities[KILLSWITCH]).toEqual(['Dictate Call-In']);
+    vi.useRealTimers();
+  });
+});
+
 describe('P8 activated abilities (targeted cost: Quick Reload)', () => {
   // Riko (card-hero-43) ability 1: "Quick Reload: Once per turn, you can send 1
   // card from your Hand to Replen: select another Infantry Hero you control;
@@ -1548,9 +1595,9 @@ describe('P8 activated abilities (targeted cost: Quick Reload)', () => {
     const store = withDuo();
     const beforeAcc = effectiveStats(store.getState(), 'A2').acc.value;
     store.getState().activateAbility(RIKO, 1);
-    expect(store.getState().abilityTargeting).toMatchObject({ sourceCardId: RIKO, step: 'cost', costCardId: null });
+    expect(store.getState().abilityTargeting).toMatchObject({ sourceCardId: RIKO, step: 'cost', costCardIds: [] });
     store.getState().chooseAbilityCost(COST);
-    expect(store.getState().abilityTargeting).toMatchObject({ step: 'target', costCardId: COST });
+    expect(store.getState().abilityTargeting).toMatchObject({ step: 'target', costCardIds: [COST] });
     store.getState().chooseAbilityTarget(ALLY);
     const s = store.getState();
     expect(s.abilityTargeting).toBeNull();

@@ -20,6 +20,18 @@
 
 ## [Unreleased]
 
+## [0.10.2] — Shared activation engine
+
+#### Added
+- `src/cards/activationEngine.ts`: one set of activated-ability rules (usable / cost options / targets / apply) for both sides.
+- `src/cards/activationAI.ts`: the CPU now plans and uses every activated ability its Heroes have, with difficulty-scaled heuristics (Easy never activates).
+- Newly parsed abilities: Sunrise Ambush, By Any Means, Continuation, Dictate Call-In.
+- Multi-card cost picks ("send up to N") in the ability modal.
+
+#### Changed
+- Player activations, the inspection panel and card glow read from the shared engine; the old zone-based helpers were removed.
+- Declining the Dictate Call-In pick sends all revealed cards to Replen.
+
 ## [0.10.1] — Shared On-Set engine
 
 #### Added

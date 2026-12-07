@@ -2,7 +2,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Card, CardId, CardType, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createInitialState, OPENING_HAND_SIZE } from './cardData';
-import { cardValue, cheapestHandCard, equipValue, heroValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
+import { cheapestHandCard, equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
 import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind, setThisTurn, equipStandsAlone } from '../board/slotRules';
 import { shuffleArray } from './shuffle';
 import {
@@ -21,14 +21,15 @@ import { resolveRoll, isSpecialHero } from './diceRules';
 import { applyArmorToHit } from './armorCombat';
 import { parseAbilities, parseAbility } from '../abilities/parseAbility';
 import {
-  abilityNeedsTarget,
-  abilityTargetOptions,
-  abilityZones,
-  activationFeasible,
-  costPickZone,
-  playerBoardHeroes,
-  abilityMaxTargets,
-} from '../abilities/activated';
+  activationUsable,
+  applyActivation,
+  costOptions,
+  costPick,
+  maxTargets,
+  needsTarget,
+  targetOptions,
+} from '../cards/activationEngine';
+import { cpuActivationPlan } from '../cards/activationAI';
 import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
@@ -198,10 +199,10 @@ export interface GameActions {
    * board, the ability is an activated one, and (if once-per-turn) it hasn't
    * been used this turn. */
   activateAbility: (cardId: CardId, abilityIndex: number) => void;
-  /** During an ability's `cost` step, stage a Hand card to send to Replen and
-   *  advance to the `target` step. No-op unless a cost selection is pending and
-   *  the card is in the player's Hand. */
-  chooseAbilityCost: (cardId: CardId) => void;
+  /** During an ability's `cost` step, pay with the picked card(s) (from the
+   *  Hand, Replen or field, per the cost) and advance to the `target` step or
+   *  resolve. No-op unless the pick is legal for the cost. */
+  chooseAbilityCost: (cardIds: CardId | CardId[]) => void;
   /** During an ability's `target` step, choose the target Hero and resolve the
    *  ability: pay the staged cost, apply the buff, mark it used, and fire the
    *  showcase. No-op unless a target selection is pending and the card is legal. */
@@ -1051,7 +1052,11 @@ export function createGameStore(
             turn: s.turn + 1,
             activePlayer: 'player',
             usedActivatedAbilities: {},
-            enemyStatDebuffs: {},
+            // Debuffs on CPU Heroes expire; the CPU's own on player Heroes last
+            // through the player's turn.
+            enemyStatDebuffs: Object.fromEntries(
+              Object.entries(s.enemyStatDebuffs).filter(([id]) => !s.opponentCards[id]),
+            ),
             forcedTarget: null,
             attacksMade: {},
             bonusAttacks: {},
@@ -1328,16 +1333,6 @@ export function createGameStore(
 
       // ---- CPU deck/hand/field primitives (mirrors of the player's) ----------
 
-      const oppDisturb = () =>
-        set((s) =>
-          s.opponentDeck.length
-            ? {
-                opponentDeck: s.opponentDeck.slice(0, -1),
-                opponentReplen: [...s.opponentReplen, s.opponentDeck[s.opponentDeck.length - 1]],
-              }
-            : {},
-        );
-
       const oppSendFromHand = (id: CardId, to: 'graveyard' | 'replen') =>
         set((s) => ({
           opponentHand: s.opponentHand.filter((x) => x !== id),
@@ -1345,26 +1340,6 @@ export function createGameStore(
             ? { opponentGraveyard: [...s.opponentGraveyard, id] }
             : { opponentReplen: [...s.opponentReplen, id] }),
         }));
-
-      /** Destroy a CPU Hero (and its linked Equipment) to the CPU's GY. */
-      const destroyOppHero = (o: OppSlotId) =>
-        set((s) => {
-          const id = s.opponentBoard[o];
-          if (!id) return {};
-          const oc = `OC${o[1]}` as OppCSlotId;
-          const cid = s.opponentCBoard[oc];
-          const currentHp = { ...s.currentHp };
-          const currentArmorBars = { ...s.currentArmorBars };
-          delete currentHp[id];
-          delete currentArmorBars[id];
-          return {
-            opponentBoard: { ...s.opponentBoard, [o]: null },
-            opponentCBoard: cid ? { ...s.opponentCBoard, [oc]: null } : s.opponentCBoard,
-            opponentGraveyard: [...s.opponentGraveyard, id, ...(cid ? [cid] : [])],
-            currentHp,
-            currentArmorBars,
-          };
-        });
 
       /** One visible step of a CPU spell; returning false fizzles the rest. */
       type OppFx = () => boolean | void;
@@ -1549,9 +1524,6 @@ export function createGameStore(
         next(0);
       };
 
-      const oppUniqueClash = (s: GameState, c: Card | undefined) =>
-        !!c?.unique && OPP_SLOT_IDS.some((o) => s.opponentCards[s.opponentBoard[o] ?? '']?.name === c.name);
-
       /** Normal Set `id` (already removed from its pile) into CPU slot `o`. */
       const oppPlaceHero = (id: CardId, o: OppSlotId) => {
         set((st) => ({ opponentBoard: { ...st.opponentBoard, [o]: id }, oppSummon: { cardId: id, slotId: o } }));
@@ -1618,120 +1590,20 @@ export function createGameStore(
         setTimeout(() => runOppAbilities(list, done), OPP_PLAY_STEP_MS);
       };
 
-      /** The next once-per-turn activated ability the CPU (Normal/Hard) wants. */
+      /** The next once-per-turn activated ability the CPU (Normal/Hard) wants,
+       *  resolved through the shared activation engine. */
       const planOppActivation = (): OppAbility | null => {
         const s = get();
-        const d = cpuDifficulty();
-        if (d === 'easy') return null;
-        const used = (id: CardId, name: string) => (s.usedActivatedAbilities[id] ?? []).includes(name);
-        const heroes = OPP_SLOT_IDS.flatMap((o) => {
-          const id = s.opponentBoard[o];
-          return id && s.opponentCards[id] ? [{ o, id, card: s.opponentCards[id] }] : [];
-        });
-        const can = (o: OppSlotId) => heroCanAttack(s, 'opponent', o);
-        const hasAbility = (c: Card, n: string) => c.abilities?.some((a) => a.startsWith(`${n}:`));
-        const fodderFor = (selfId: CardId, extra: (c: Card) => boolean = () => true) => {
-          const pool = heroes.filter((h) => h.id !== selfId && extra(h.card) && (!can(h.o) || (h.card.level ?? 1) <= 1));
-          return pool.length ? pool.reduce((a, b) => (heroValue(b.card) < heroValue(a.card) ? b : a)) : null;
-        };
-        const mark = (id: CardId, name: string) =>
-          set((st) => ({ usedActivatedAbilities: { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), name] } }));
-        const accBuff = (id: CardId, amt: number) =>
-          set((st) => ({ oppTurnStatBuffs: { ...st.oppTurnStatBuffs, [id]: { ...st.oppTurnStatBuffs[id], acc: (st.oppTurnStatBuffs[id]?.acc ?? 0) + amt } } }));
-        const addAttacks = (id: CardId, n: number) =>
-          set((st) => ({ bonusAttacks: { ...st.bonusAttacks, [id]: (st.bonusAttacks[id] ?? 0) + n } }));
-        const discard = (id: CardId): OppFx => () => {
-          if (!get().opponentHand.includes(id)) return false;
-          oppSendFromHand(id, 'graveyard');
-        };
-        const openSlot = OPP_SLOT_IDS.find((o) => !s.opponentBoard[o]);
-
-        for (const h of heroes) {
-          const { id, card, o } = h;
-          const wrap = (name: string, fx: OppFx[]): OppAbility => {
-            mark(id, name);
-            return { cardId: id, name, fx };
-          };
-          if (hasAbility(card, 'Wasteland Deadeye') && !used(id, 'Wasteland Deadeye') && can(o)) {
-            const cost = cheapestHandCard(s, id);
-            if (cost && (d === 'hard' || s.opponentHand.length >= 3)) {
-              return wrap('Wasteland Deadeye', [discard(cost), () => accBuff(id, 30)]);
-            }
-          }
-          if (hasAbility(card, 'Sunrise Ambush') && !used(id, 'Sunrise Ambush') && can(o) &&
-              heroes.some((x) => x.card.name === 'Midnight Marksman')) {
-            const n = Math.min(d === 'hard' ? 2 : 1, s.opponentHand.length - 1);
-            if (n >= 1) {
-              const picks = [...s.opponentHand].sort(
-                (a, b) => cardValue(s.opponentCards[a]) - cardValue(s.opponentCards[b])).slice(0, n);
-              return wrap('Sunrise Ambush', [...picks.map(discard), () => addAttacks(id, n)]);
-            }
-          }
-          if (hasAbility(card, 'By Any Means') && !used(id, 'By Any Means') && can(o)) {
-            const f = fodderFor(id, (c) => c.allegiance === 'Dictate');
-            if (f) {
-              return wrap('By Any Means', [() => {
-                const st = get();
-                if (st.opponentBoard[f.o] !== f.id) return false;
-                const oc = `OC${f.o[1]}` as OppCSlotId;
-                const cid = st.opponentCBoard[oc];
-                set({ opponentBoard: { ...st.opponentBoard, [f.o]: null },
-                  opponentCBoard: cid ? { ...st.opponentCBoard, [oc]: null } : st.opponentCBoard,
-                  opponentReplen: [...st.opponentReplen, f.id, ...(cid ? [cid] : [])] });
-              }, () => addAttacks(id, 1)]);
-            }
-          }
-          if (hasAbility(card, 'Armored Aggro') && !used(id, 'Armored Aggro')) {
-            const max = opponentEffectiveStats(s, o).hp.value;
-            const f = fodderFor(id);
-            if (f && (s.currentHp[id] ?? max) >= max * 0.6 && heroes.length >= 3) {
-              return wrap('Armored Aggro', [() => {
-                if (get().opponentBoard[f.o] !== f.id) return false;
-                destroyOppHero(f.o);
-              }, () => set({ oppForcedTarget: { cardId: id, turn: get().turn + 1 },
-                notice: makeNotice(`Armored Aggro — you must target ${card.name} next turn`) })]);
-            }
-          }
-          if (hasAbility(card, 'Continuation') && !used(id, 'Continuation')) {
-            const deck = s.opponentDeck;
-            let top: CardId | undefined;
-            for (let i = deck.length - 1; i >= 0; i--) {
-              const c = s.opponentCards[deck[i]];
-              if (c?.type === 'A' && isSpecialHero(c) && c.name.includes('Zero') && c.name !== card.name) { top = deck[i]; break; }
-            }
-            if (top && heroValue(s.opponentCards[top]) > heroValue(card) && !oppUniqueClash(s, s.opponentCards[top])) {
-              const tid = top;
-              return wrap('Continuation', [() => {
-                if (get().opponentBoard[o] !== id) return false;
-                destroyOppHero(o);
-              }, () => {
-                const st = get();
-                if (!st.opponentDeck.includes(tid) || st.opponentBoard[o]) return false;
-                set({ opponentDeck: st.opponentDeck.filter((x) => x !== tid) });
-                oppPlaceHero(tid, o);
-              }, oppDisturb]);
-            }
-          }
-          if (hasAbility(card, 'Dictate Call-In') && !used(id, 'Dictate Call-In') && openSlot && s.opponentDeck.length >= 3) {
-            return wrap('Dictate Call-In', [() => {
-              const st = get();
-              const n = Math.min(3, st.opponentDeck.length);
-              const revealed = st.opponentDeck.slice(st.opponentDeck.length - n);
-              const slot = OPP_SLOT_IDS.find((x) => !st.opponentBoard[x]);
-              const hits = revealed.filter((x) => {
-                const c = st.opponentCards[x];
-                return c?.type === 'A' && c.allegiance === 'Dictate' && !isSpecialHero(c) && !oppUniqueClash(st, c);
-              });
-              const keep = slot && hits.length
-                ? hits.reduce((a, b) => (heroValue(st.opponentCards[b]) > heroValue(st.opponentCards[a]) ? b : a))
-                : null;
-              set({ opponentDeck: st.opponentDeck.slice(0, st.opponentDeck.length - n),
-                opponentReplen: [...st.opponentReplen, ...revealed.filter((x) => x !== keep)] });
-              if (keep && slot) oppPlaceHero(keep, slot);
-            }]);
-          }
-        }
-        return null;
+        const plan = cpuActivationPlan(s, 'opponent', cpuDifficulty());
+        if (!plan) return null;
+        const { sourceId, ir, costIds, targetIds } = plan;
+        const name = s.opponentCards[sourceId]?.name ?? ir.name;
+        return { cardId: sourceId, name: ir.name, fx: [() => {
+          const r = applyActivation(get(), 'opponent', sourceId, ir, costIds, targetIds);
+          if (!r.applied) return false;
+          set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${name} — ${ir.name}: ${r.log}`) } : {}) });
+          if (r.setHero) oppPlaceHero(r.setHero.cardId, r.setHero.slot as OppSlotId);
+        }] };
       };
 
       /**
@@ -1857,6 +1729,10 @@ export function createGameStore(
           usedActivatedAbilities: Object.fromEntries(
             Object.entries(s.usedActivatedAbilities).filter(([id]) => !s.opponentCards[id]),
           ),
+          // CPU debuffs on player Heroes ran through the player's turn.
+          enemyStatDebuffs: Object.fromEntries(
+            Object.entries(s.enemyStatDebuffs).filter(([id]) => !s.cardsById[id]),
+          ),
           phase: 'draw',
           phaseAnnounce: s.phaseAnnounce + 1,
         }));
@@ -1884,121 +1760,27 @@ export function createGameStore(
     };
 
     /**
-     * Pay an activated ability's cost and apply its effect (Phase 8). Shared by
-     * the immediate path (no picks) and the selection modal. A moved card glides
-     * to its pile first; the source Hero's showcase follows.
+     * Pay a player activated ability's cost and apply its effect through the
+     * shared activation engine. A moved card glides to its pile first; the
+     * source Hero's showcase follows. Returns false if the picks were illegal.
      */
-    const finishActivation = (
-      sourceId: CardId,
-      ir: AbilityIR,
-      costCardId: CardId | null,
-      targetIds: CardId[],
-    ) => {
+    const finishActivation = (sourceId: CardId, ir: AbilityIR, costIds: CardId[], targetIds: CardId[]): boolean => {
       const s = get();
-      const targetId = targetIds[0] ?? null;
-      let { hand, replen, graveyard, deck } = s;
-      let movedCard = false;
-      const cost = ir.cost;
-      if (cost) {
-        switch (cost.kind) {
-          case 'sendHandToReplen':
-          case 'discardHand':
-            if (!costCardId || !hand.includes(costCardId)) return;
-            hand = hand.filter((id) => id !== costCardId);
-            if (cost.kind === 'sendHandToReplen') replen = [...replen, costCardId];
-            else graveyard = [...graveyard, costCardId];
-            movedCard = true;
-            break;
-          case 'sendReplenToGraveyard':
-            if (!costCardId || !replen.includes(costCardId)) return;
-            replen = replen.filter((id) => id !== costCardId);
-            graveyard = [...graveyard, costCardId];
-            movedCard = true;
-            break;
-          case 'discardDeckTop': {
-            if (deck.length === 0) return;
-            const topId = deck[deck.length - 1];
-            deck = deck.slice(0, -1);
-            graveyard = [...graveyard, topId];
-            movedCard = true;
-            break;
-          }
-          default:
-            return;
-        }
-      }
-
-      let { activatedStatBuffs, turnStatBuffs, currentHp, enemyStatDebuffs, forcedTarget } = s;
-      const addBuff = (
-        map: GameState['activatedStatBuffs'],
-        id: CardId,
-        stat: 'hp' | 'dmg' | 'acc',
-        amount: number,
-      ) => {
-        const prev = map[id] ?? {};
-        return { ...map, [id]: { ...prev, [stat]: (prev[stat] ?? 0) + amount } };
-      };
-      const e = ir.effect;
-      switch (e.kind) {
-        case 'selfStatBuff':
-          if (e.stat === 'armor') break;
-          if (ir.duration === 'endOfTurn') turnStatBuffs = addBuff(turnStatBuffs, sourceId, e.stat, e.amount);
-          else activatedStatBuffs = addBuff(activatedStatBuffs, sourceId, e.stat, e.amount);
-          break;
-        case 'targetStatBuff':
-          if (!targetId || e.stat === 'armor') break;
-          activatedStatBuffs = addBuff(activatedStatBuffs, targetId, e.stat, e.amount);
-          break;
-        case 'healTarget': {
-          if (!targetId) break;
-          const slot = (Object.keys(s.board) as SlotId[]).find((k) => s.board[k] === targetId);
-          if (!slot) break;
-          const maxHp = effectiveStats(s, slot).hp.value;
-          const cur = currentHp[targetId] ?? maxHp;
-          currentHp = { ...currentHp, [targetId]: Math.min(maxHp, cur + e.amount) };
-          break;
-        }
-        case 'recoverFromGraveyard':
-          if (!targetId || !graveyard.includes(targetId)) break;
-          graveyard = graveyard.filter((id) => id !== targetId);
-          replen = [...replen, targetId];
-          movedCard = true;
-          break;
-        case 'enemyStatDebuff':
-          if (e.stat === 'armor') break;
-          for (const id of targetIds) enemyStatDebuffs = addBuff(enemyStatDebuffs, id, e.stat, e.amount);
-          break;
-        case 'forceTarget':
-          forcedTarget = sourceId;
-          break;
-        case 'armorBarsLock':
-          set({ armorLockTurn: { ...s.armorLockTurn, [sourceId]: s.turn + 1 } });
-          break;
-        default:
-          break;
-      }
-
-      const usedNames = s.usedActivatedAbilities[sourceId] ?? [];
-      set({
-        hand,
-        replen,
-        graveyard,
-        deck,
-        activatedStatBuffs,
-        turnStatBuffs,
-        currentHp,
-        enemyStatDebuffs,
-        forcedTarget,
-        usedActivatedAbilities: { ...s.usedActivatedAbilities, [sourceId]: [...usedNames, ir.name] },
-        abilityTargeting: null,
-      });
+      const r = applyActivation(s, 'player', sourceId, ir, costIds, targetIds);
+      if (!r.applied) return false;
+      set({ ...r.patch, abilityTargeting: null, ...(r.log ? { notice: makeNotice(`${ir.name}: ${r.log}`) } : {}) });
+      const sentReplen = (r.patch.replen ?? s.replen).filter((id) => !s.replen.includes(id) && !s.hand.includes(id) && !s.deck.includes(id));
+      if (sentReplen.length) scheduleOnSentPrompt(sentReplen, 'replen');
+      if (r.setHero) commitPlacement(r.setHero.cardId, 'A', r.setHero.slot as SlotId);
       const showcase = () => {
-        set((st) => ({ ...st, abilityShowcase: { cardId: sourceId, abilityName: ir.name } }));
+        if (!Object.values(get().board).includes(sourceId)) return;
+        set({ abilityShowcase: { cardId: sourceId, abilityName: ir.name } });
         scheduleShowcaseClear(sourceId);
       };
       // Let a moved card's glide read before the source Hero's showcase pops.
-      if (movedCard) setTimeout(showcase, ABILITY_COST_SEND_MS);
+      if (r.movedCard) setTimeout(showcase, ABILITY_COST_SEND_MS);
       else showcase();
+      return true;
     };
 
     /** Fire a showcase for an On-Set ability that just resolved. */
@@ -2349,54 +2131,47 @@ export function createGameStore(
 
     activateAbility: (cardId, abilityIndex) => {
       const s = get();
-      // Gate: player's Main phase, card on the player's own A-board.
-      if (s.activePlayer !== 'player' || s.phase !== 'main') return;
-      if (!playerBoardHeroes(s).some((c) => c.id === cardId)) return;
+      if (s.activePlayer !== 'player' || s.phase !== 'main' || s.abilityTargeting) return;
       const card = s.cardsById[cardId];
-      if (!card || !card.abilities || abilityIndex < 0 || abilityIndex >= card.abilities.length) {
-        return;
-      }
+      if (!card || !card.abilities || abilityIndex < 0 || abilityIndex >= card.abilities.length) return;
       const ir = parseAbility(card.abilities[abilityIndex]);
-      if (ir.trigger !== 'activated') return;
-      // Once-per-turn gate.
-      const usedNames = s.usedActivatedAbilities[cardId] ?? [];
-      if (ir.oncePerTurn && usedNames.includes(ir.name)) return;
-      // Never open a flow the player can't finish (or one the runtime can't apply).
-      if (!activationFeasible(ir, abilityZones(s), cardId)) return;
+      // Shared engine gate: on the field, unused, conditions met, payable, feasible.
+      if (!activationUsable(s, 'player', cardId, ir)) return;
 
       // Abilities with a card-pick cost or a target open the selection modal;
-      // they resolve in chooseAbilityCost / chooseAbilityTarget.
-      const pickCost = costPickZone(ir) !== null;
-      if (pickCost || abilityNeedsTarget(ir)) {
+      // they resolve in chooseAbilityCost / chooseAbilityTargets.
+      const pickCost = costPick(ir) !== null;
+      if (pickCost || needsTarget(ir)) {
         set({
           abilityTargeting: {
             sourceCardId: cardId,
             abilityIndex,
             abilityName: ir.name,
             step: pickCost ? 'cost' : 'target',
-            costCardId: null,
+            costCardIds: [],
           },
         });
         return;
       }
-      finishActivation(cardId, ir, null, []);
+      finishActivation(cardId, ir, [], []);
     },
 
-    chooseAbilityCost: (cardId) => {
+    chooseAbilityCost: (picked) => {
       const s = get();
       const at = s.abilityTargeting;
       if (!at || at.step !== 'cost') return;
       const source = s.cardsById[at.sourceCardId];
       if (!source || !source.abilities) return;
       const ir = parseAbility(source.abilities[at.abilityIndex]);
-      const zone = costPickZone(ir);
-      const pool = zone === 'hand' ? s.hand : zone === 'replen' ? s.replen : [];
-      if (!pool.includes(cardId)) return;
-      if (abilityNeedsTarget(ir)) {
-        set({ abilityTargeting: { ...at, step: 'target', costCardId: cardId } });
+      const pick = costPick(ir);
+      const ids = [...new Set(Array.isArray(picked) ? picked : [picked])];
+      const legal = costOptions(s, 'player', at.sourceCardId, ir);
+      if (!pick || ids.length < pick.min || ids.length > pick.max || !ids.every((id) => legal.includes(id))) return;
+      if (needsTarget(ir)) {
+        set({ abilityTargeting: { ...at, step: 'target', costCardIds: ids } });
         return;
       }
-      finishActivation(at.sourceCardId, ir, cardId, []);
+      finishActivation(at.sourceCardId, ir, ids, []);
     },
 
     chooseAbilityTarget: (targetId) => get().chooseAbilityTargets([targetId]),
@@ -2409,12 +2184,11 @@ export function createGameStore(
       if (!source || !source.abilities) return;
       const ir = parseAbility(source.abilities[at.abilityIndex]);
       const ids = [...new Set(targetIds)];
-      if (ids.length === 0 || ids.length > abilityMaxTargets(ir)) return;
-      const legal = abilityTargetOptions(ir, abilityZones(s), at.sourceCardId).map((c) => c.id);
-      if (!ids.every((id) => legal.includes(id))) return;
-      finishActivation(at.sourceCardId, ir, at.costCardId, ids);
+      if (ids.length > maxTargets(ir)) return;
+      if (ids.length === 0 && ir.effect.kind !== 'revealSetFromDeck') return;
+      if (!ids.every((id) => targetOptions(s, 'player', at.sourceCardId, ir).includes(id))) return;
+      finishActivation(at.sourceCardId, ir, at.costCardIds, ids);
     },
-
     resolveCounterPrompt: (accept) => {
       const p = get().counterPrompt;
       if (!p) return;
@@ -2430,7 +2204,15 @@ export function createGameStore(
       }
     },
 
-    cancelAbilityTargeting: () => set(() => ({ abilityTargeting: null })),
+    cancelAbilityTargeting: () => {
+      const s = get();
+      const at = s.abilityTargeting;
+      const ability = at ? s.cardsById[at.sourceCardId]?.abilities?.[at.abilityIndex] : undefined;
+      const ir = ability ? parseAbility(ability) : null;
+      // Revealed cards can't be un-seen: declining the pick still resolves the reveal.
+      if (at && ir && at.step === 'target' && ir.effect.kind === 'revealSetFromDeck' && finishActivation(at.sourceCardId, ir, at.costCardIds, [])) return;
+      set({ abilityTargeting: null });
+    },
 
     resolveOnSetChoice: (pick) => {
       const s = get();
