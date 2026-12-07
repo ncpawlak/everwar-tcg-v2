@@ -1,29 +1,25 @@
 import { RoundedBox, Text } from '@react-three/drei';
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
-import type { Mesh, MeshStandardMaterial } from 'three';
+import { PlaneGeometry, type Mesh, type MeshStandardMaterial } from 'three';
 import { RoundedBoxGeometry } from 'three-stdlib';
 import { CARD_HEIGHT, CARD_THICKNESS, CARD_WIDTH } from '../board/boardConfig';
 import type { Card } from '../state/types';
-import { abilityLabel, equipmentLabel, equipmentStatLine } from '../state/abilities';
-import { RARITY_COLOR, TYPE_ACCENT, TYPE_LABEL } from './cardTheme';
+import { getCardBackTexture } from './cardBackTexture';
+import { getCardFaceTexture } from './cardFaceTexture';
 
 /**
- * Procedural card face (Slice 1). Renders the same information as the inspection
- * panel — name, cost, rarity, type, effect, DMG/ACC — directly on the 3D card so
- * hand and board cards read like real cards. Local faces: front = +Z, back = -Z.
- * The layout is authored in the hand-scale local space; board cards inherit it
- * via the group scale in MotionCard.
+ * 3D card: a gunmetal body with a single painted face texture (see
+ * cardFaceTexture — frame, name banner, emblem art, rules box, stat badges) and
+ * a shared painted back. Local faces: front = +Z, back = -Z. Board cards inherit
+ * this hand-scale layout via the group scale in MotionCard.
  */
 
-const HALF_W = CARD_WIDTH / 2;
-const HALF_H = CARD_HEIGHT / 2;
-/** Just proud of the front face, with tiny per-layer offsets to avoid z-fighting. */
+/** Just proud of the front face to avoid z-fighting with the body. */
 const ZF = CARD_THICKNESS / 2 + 0.002;
-
-function truncate(text: string, max: number): string {
-  return text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
-}
+/** One face/back quad shared by every card; the texture's transparent corners
+ *  (alphaTest) match the body's rounded corners. */
+const FACE_GEOMETRY = new PlaneGeometry(CARD_WIDTH, CARD_HEIGHT);
 
 /** Teal energy that circles a board Hero's border while it projects an active
  *  passive aura. A faint static track shows the loop; a bright "comet" head with
@@ -177,8 +173,8 @@ export function CardView({
   faceHidden = false,
 }: {
   card: Card;
-  /** Skip the face artwork/text (deck cards, buried pile cards): nobody can
-   *  see it, and each face is ~15 text meshes + plates. */
+  /** Skip the face artwork (deck cards, buried pile cards): nobody can see it,
+   *  so its texture is never painted. */
   faceHidden?: boolean;
   pickable?: boolean;
   auraActive?: boolean;
@@ -192,9 +188,12 @@ export function CardView({
    * base `armorBars` stat when omitted (e.g. in hand). */
   armorBars?: number;
 }) {
-  const accent = TYPE_ACCENT[card.type];
-  const rarityColor = RARITY_COLOR[card.rarity];
   const shownBars = armorBars ?? card.armorBars ?? 0;
+  const faceTex = useMemo(
+    () => (faceHidden ? null : getCardFaceTexture(card, shownBars)),
+    [faceHidden, card, shownBars],
+  );
+  const backTex = getCardBackTexture();
 
   return (
     <group>
@@ -202,228 +201,35 @@ export function CardView({
       {!faceHidden && (activatable || showcasing) && <ActivatableGlow />}
       {!faceHidden && showcasing && <AbilityRipple />}
       <mesh geometry={CARD_BODY_GEOMETRY} castShadow receiveShadow raycast={pickable ? undefined : () => null}>
-        <meshStandardMaterial color="#f5f1e4" roughness={0.55} metalness={0.05} />
+        <meshStandardMaterial color="#2a2f36" roughness={0.45} metalness={0.35} />
       </mesh>
 
-      {!faceHidden && (
-      <>
-      {/* Name header band */}
-      <mesh position={[0, HALF_H - 0.1, ZF]}>
-        <planeGeometry args={[CARD_WIDTH * 0.92, 0.15]} />
-        <meshBasicMaterial color={accent} />
-      </mesh>
-      <Text
-        position={[0, HALF_H - 0.1, ZF + 0.002]}
-        fontSize={0.048}
-        maxWidth={CARD_WIDTH * 0.86}
-        lineHeight={1}
-        color="#ffffff"
-        anchorX="center"
-        anchorY="middle"
-        textAlign="center"
-      >
-        {card.name}
-      </Text>
-
-      {/* Cost pip (ringed) */}
-      <mesh position={[-HALF_W + 0.12, HALF_H - 0.26, ZF]}>
-        <circleGeometry args={[0.085, 28]} />
-        <meshBasicMaterial color={accent} />
-      </mesh>
-      <mesh position={[-HALF_W + 0.12, HALF_H - 0.26, ZF + 0.001]}>
-        <circleGeometry args={[0.068, 28]} />
-        <meshBasicMaterial color="#0e1218" />
-      </mesh>
-      <Text
-        position={[-HALF_W + 0.12, HALF_H - 0.26, ZF + 0.003]}
-        fontSize={0.075}
-        color="#ffffff"
-        anchorX="center"
-        anchorY="middle"
-      >
-        {String(card.cost)}
-      </Text>
-
-      {/* Rarity gem (diamond) */}
-      <mesh position={[HALF_W - 0.11, HALF_H - 0.26, ZF]} rotation={[0, 0, Math.PI / 4]}>
-        <planeGeometry args={[0.07, 0.07]} />
-        <meshBasicMaterial color={rarityColor} />
-      </mesh>
-
-      {/* Level pill + Commander tag (A cards only), centered under the name band
-          between the cost pip and rarity gem so it reads on small board cards. */}
-      {card.type === 'A' && card.level != null && (
-        <Text
-          position={[0, HALF_H - 0.27, ZF + 0.003]}
-          fontSize={0.072}
-          color="#d8b24a"
-          outlineWidth={0.004}
-          outlineColor="#2a1e06"
-          anchorX="center"
-          anchorY="middle"
-        >
-          {`Lv ${card.level}`}
-        </Text>
-      )}
-      {card.type === 'A' && card.commander && (
-        <Text
-          position={[0, HALF_H - 0.37, ZF + 0.003]}
-          fontSize={0.038}
-          letterSpacing={0.06}
-          color="#e6b23a"
-          outlineWidth={0.003}
-          outlineColor="#2a1e06"
-          anchorX="center"
-          anchorY="middle"
-        >
-          ★ COMMANDER ★
-        </Text>
-      )}
-
-      {/* Big type letter */}
-      <Text
-        position={[0, 0.0, ZF + 0.001]}
-        fontSize={0.24}
-        color={accent}
-        anchorX="center"
-        anchorY="middle"
-      >
-        {card.type}
-      </Text>
-
-      {/* Type label — Hero subtype (Infantry/Recon/…) for A cards, family label otherwise */}
-      <Text
-        position={[0, -0.14, ZF + 0.001]}
-        fontSize={0.04}
-        color={accent}
-        anchorX="center"
-        anchorY="middle"
-      >
-        {card.type === 'A' && card.subType ? card.subType : TYPE_LABEL[card.type]}
-      </Text>
-
-      {/* Compact effect text */}
-      <Text
-        position={[0, -0.2, ZF + 0.001]}
-        fontSize={0.028}
-        maxWidth={CARD_WIDTH * 0.86}
-        lineHeight={1.08}
-        color="#3a4652"
-        anchorX="center"
-        anchorY="top"
-        textAlign="center"
-      >
-        {truncate(card.effect, 74)}
-      </Text>
-
-      {/* Bottom stat bar */}
-      <mesh position={[0, -HALF_H + 0.14, ZF]}>
-        <planeGeometry args={[CARD_WIDTH * 0.9, 0.006]} />
-        <meshBasicMaterial color={accent} />
-      </mesh>
-
-      {card.type === 'C' ? (
-        /* C cards are Equipment: instead of a stat line they show their
-           equipment type (e.g. "Weapon · Assault"). */
-        <Text
-            position={[0, -HALF_H + 0.09, ZF + 0.001]}
-            fontSize={0.036}
-            maxWidth={CARD_WIDTH * 0.82}
-            lineHeight={1.1}
-            color="#5c6b64"
-            anchorX="center"
-            anchorY="middle"
-            textAlign="center"
-          >
-            {equipmentStatLine(card) ? `${equipmentLabel(card)}\n${equipmentStatLine(card)}` : equipmentLabel(card)}
+      {!faceHidden &&
+        (faceTex ? (
+          <mesh geometry={FACE_GEOMETRY} position={[0, 0, ZF]} raycast={() => null}>
+            <meshStandardMaterial
+              map={faceTex}
+              emissiveMap={faceTex}
+              emissive="#ffffff"
+              emissiveIntensity={0.32}
+              roughness={0.5}
+              metalness={0.15}
+              alphaTest={0.5}
+            />
+          </mesh>
+        ) : (
+          <Text position={[0, 0, ZF]} fontSize={0.05} maxWidth={CARD_WIDTH * 0.86} color="#eef2f5" anchorX="center" anchorY="middle" textAlign="center">
+            {card.name}
           </Text>
-      ) : card.type === 'B' ? (
-        /* B cards are spells: instead of combat stats they show the on-play
-           ability they enact when set. Continuous B cards get a badge since they
-           survive the End phase. */
-        <>
-          {card.continuous && (
-            <Text
-              position={[0, -HALF_H + 0.155, ZF + 0.001]}
-              fontSize={0.036}
-              letterSpacing={0.08}
-              color="#c9a24b"
-              anchorX="center"
-              anchorY="middle"
-            >
-              ◆ CONTINUOUS ◆
-            </Text>
-          )}
-          <Text
-            position={[0, -HALF_H + 0.09, ZF + 0.001]}
-            fontSize={0.044}
-            maxWidth={CARD_WIDTH * 0.84}
-            lineHeight={1.12}
-            color="#7a5cc6"
-            anchorX="center"
-            anchorY="middle"
-            textAlign="center"
-          >
-            {card.ability ? abilityLabel(card.ability) : ''}
-          </Text>
-        </>
-      ) : (
-        <>
-          {/* HP (centered, just above the DMG/ACC row) */}
-          <Text
-            position={[0, -HALF_H + 0.075, ZF + 0.001]}
-            fontSize={0.045}
-            color="#2f9e46"
-            anchorX="center"
-            anchorY="middle"
-          >
-            {`HP ${card.hp}`}
-          </Text>
-          <Text
-            position={[-HALF_W + 0.08, -HALF_H + 0.075, ZF + 0.001]}
-            fontSize={0.05}
-            color="#b23a1f"
-            anchorX="left"
-            anchorY="middle"
-          >
-            {`DMG ${card.dmg}`}
-          </Text>
-          <Text
-            position={[HALF_W - 0.08, -HALF_H + 0.075, ZF + 0.001]}
-            fontSize={0.05}
-            color="#1f5fa0"
-            anchorX="right"
-            anchorY="middle"
-          >
-            {`ACC ${card.acc}`}
-          </Text>
-          {/* Armor line (Phase 8) — flat Armor and/or Armor Bars when present. */}
-          {((card.armor ?? 0) > 0 || shownBars > 0) && (
-            <Text
-              position={[0, -HALF_H + 0.145, ZF + 0.001]}
-              fontSize={0.036}
-              color="#8a7bd8"
-              anchorX="center"
-              anchorY="middle"
-            >
-              {[
-                (card.armor ?? 0) > 0 ? `ARM ${card.armor}` : null,
-                shownBars > 0 ? `▮×${shownBars}` : null,
-              ]
-                .filter(Boolean)
-                .join('   ')}
-            </Text>
-          )}
-        </>
-      )}
+        ))}
 
-      </>
-      )}
-
-      {/* Back face accent (shown when face-down, e.g. in the deck) */}
-      <mesh position={[0, 0, -CARD_THICKNESS / 2 - 0.002]} rotation={[0, Math.PI, 0]}>
-        <planeGeometry args={[CARD_WIDTH * 0.82, CARD_HEIGHT * 0.82]} />
-        <meshStandardMaterial color="#b9922f" roughness={0.4} metalness={0.3} />
+      {/* Back face (shown when face-down, e.g. in the deck). */}
+      <mesh geometry={FACE_GEOMETRY} position={[0, 0, -ZF]} rotation={[0, Math.PI, Math.PI]} raycast={() => null}>
+        {backTex ? (
+          <meshStandardMaterial map={backTex} roughness={0.45} metalness={0.3} alphaTest={0.5} />
+        ) : (
+          <meshStandardMaterial color="#1a2a3e" roughness={0.45} metalness={0.3} />
+        )}
       </mesh>
     </group>
   );

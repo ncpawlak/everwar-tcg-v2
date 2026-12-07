@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import type { Card } from '../state/types';
 import { abilityLabel, equipmentLabel, equipmentStatLine } from '../state/abilities';
 import { abilityZones, activatedAbilityViews } from '../abilities/activated';
 import { RARITY_COLOR, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
+import { cardFaceDataUrl } from '../cards/cardFaceTexture';
 
 /**
  * Left-side card inspection panel (Slice 1). A DOM overlay — not rendered in the
@@ -28,6 +29,7 @@ export function InspectionPanel() {
   const open = selectedId !== null;
   const accent = shown ? TYPE_ACCENT[shown.type] : '#888';
   const rarityColor = shown ? RARITY_COLOR[shown.rarity] : '#888';
+  const faceUrl = useMemo(() => (shown ? cardFaceDataUrl(shown) : null), [shown]);
 
   // Activated-ability wiring: gate on the live store so the "Activate" affordance
   // only appears on the player's own board Hero during its Main phase.
@@ -83,7 +85,31 @@ export function InspectionPanel() {
     >
       {shown && (
         <>
-          {/* Card face */}
+          {/* Card face — the same painted artwork as the 3D card. */}
+          {faceUrl ? (
+            <div
+              data-testid="inspection-face"
+              style={{
+                padding: '16px 0 14px',
+                background: `radial-gradient(120% 90% at 50% 0%, ${accent}40 0%, #0e1218 72%)`,
+                borderBottom: `2px solid ${accent}`,
+                display: 'flex',
+                justifyContent: 'center',
+              }}
+            >
+              <img
+                src={faceUrl}
+                alt={shown.name}
+                draggable={false}
+                style={{
+                  width: 200,
+                  height: 'auto',
+                  display: 'block',
+                  filter: 'drop-shadow(0 10px 18px rgba(0,0,0,0.6))',
+                }}
+              />
+            </div>
+          ) : (
           <div
             style={{
               position: 'relative',
@@ -142,6 +168,7 @@ export function InspectionPanel() {
               {shown.rarity}
             </div>
           </div>
+          )}
 
           {/* Detail block */}
           <div style={{ padding: '14px 16px 16px' }}>
