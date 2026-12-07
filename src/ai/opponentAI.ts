@@ -2,6 +2,7 @@ import type { Card, CardId, Difficulty, GameState, OppCSlotId, OppSlotId, SlotId
 import { requiresTribute, setThisTurn, tributeSetKind } from '../board/slotRules';
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
+import { equipAllowedOn } from '../abilities/cardRules';
 
 /**
  * Pure CPU decision helpers. The store executes the chosen plays; everything
@@ -109,23 +110,24 @@ export interface EquipPlan {
  * goes first to a Hero Set this turn (so it can attack), else like Normal.
  */
 export function planEquip(s: GameState, difficulty: Difficulty): EquipPlan | null {
-  const hand = s.opponentHand.filter((id) => s.opponentCards[id]?.type === 'C');
-  if (hand.length === 0) return null;
-  const open = OPP_SLOT_IDS.filter((o) => s.opponentBoard[o] && !s.opponentCBoard[`OC${o[1]}` as OppCSlotId]);
-  if (open.length === 0) return null;
-  const toSlot = (o: OppSlotId) => `OC${o[1]}` as OppCSlotId;
-  if (difficulty === 'easy') return { cardId: hand[0], slot: toSlot(open[0]) };
+  const empty = OPP_SLOT_IDS.filter((o) => s.opponentBoard[o] && !s.opponentCBoard[`OC${o[1]}` as OppCSlotId]);
   const heroOf = (o: OppSlotId) => s.opponentCards[s.opponentBoard[o]!];
+  // "Can only be equipped to …" Equipment only fits matching Heroes.
+  const slotsFor = (id: CardId) => empty.filter((o) => equipAllowedOn(s.opponentCards[id], heroOf(o)));
+  const hand = s.opponentHand.filter((id) => s.opponentCards[id]?.type === 'C' && slotsFor(id).length > 0);
+  if (hand.length === 0) return null;
+  const toSlot = (o: OppSlotId) => `OC${o[1]}` as OppCSlotId;
+  if (difficulty === 'easy') return { cardId: hand[0], slot: toSlot(slotsFor(hand[0])[0]) };
   const best = [...hand].sort((a, b) => equipValue(s.opponentCards[b]) - equipValue(s.opponentCards[a]));
   if (difficulty === 'hard') {
     const weapon = best.find((id) => s.opponentCards[id]?.subType === 'Weapon');
-    const fresh = open.filter((o) => s.heroSetTurn?.[s.opponentBoard[o]!] === s.turn);
+    const fresh = weapon ? slotsFor(weapon).filter((o) => s.heroSetTurn?.[s.opponentBoard[o]!] === s.turn) : [];
     if (weapon && fresh.length) {
       const target = fresh.reduce((a, b) => (heroValue(heroOf(b)) > heroValue(heroOf(a)) ? b : a));
       return { cardId: weapon, slot: toSlot(target) };
     }
   }
-  const target = open.reduce((a, b) => (heroValue(heroOf(b)) > heroValue(heroOf(a)) ? b : a));
+  const target = slotsFor(best[0]).reduce((a, b) => (heroValue(heroOf(b)) > heroValue(heroOf(a)) ? b : a));
   return { cardId: best[0], slot: toSlot(target) };
 }
 

@@ -25,6 +25,7 @@ import {
   applyActivation,
   costOptions,
   costPick,
+  holoMarkAcc,
   maxTargets,
   needsTarget,
   targetOptions,
@@ -38,10 +39,12 @@ import {
   hitRiderPatch,
   moonriseGrant,
   newHitRiderAcc,
+  coverReduction,
   overpowerPatch,
   pinnedTarget,
   scavengeDraws,
   unnervingCandidate,
+  unconfirmedKillCandidate,
   unnervingSlot,
   unnervingTag,
   wingmanReturns,
@@ -51,12 +54,13 @@ import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
-import { abilityCardUnusable, echoLeadPenalty, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
+import { abilityCardUnusable, echoLeadPenalty, equipAllowedOn, equipRestriction, highGroundAllows, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
 import { parseSpell, spellCostOptions, type SpellIR } from '../abilities/spells';
-import { beginStep, finishStep, type StepResult } from '../cards/spellEngine';
+import { beginStep, finishStep, pierceTag, type StepResult } from '../cards/spellEngine';
 import { cpuSpellPick, cpuSpellWorthIt } from '../cards/spellAI';
-import { applyMaterialTrigger, applyOnSetAuto, applyOnSetPick, cpuOnSetPick, materialTriggers, onSetAutoUsable, onSetNeedsPick, onSetOptions, onSetTriggers, type OnSetResult } from '../cards/onSetEngine';
-import { slotOfHero } from '../cards/sideView';
+import { applyMaterialTrigger, applyOnSetAuto, applyOnSetPick, cpuOnSetPick, materialTriggers, onSetAutoUsable, onSetNeedsPick, onSetOptions, onSetTriggers, reorderDeckTop, type OnSetResult } from '../cards/onSetEngine';
+import { slotOfHero, taggedThisTurn } from '../cards/sideView';
+import { continuousEndOfTurn, isKnownContinuous, targetDesignationMill } from '../cards/continuousCards';
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
 import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
@@ -468,6 +472,10 @@ export function createGameStore(
 
       const runEndPhase = () => {
         scoreEmptyField('player');
+        {
+          const cont = continuousEndOfTurn(get(), 'player');
+          if (cont.notices.length) set({ ...cont.patch, notice: makeNotice(cont.notices.join(' · ')) });
+        }
         if (get().replen.length > 0) get().replenIntoDeck();
         set((s) => {
           const board = { ...s.board };
@@ -638,9 +646,9 @@ export function createGameStore(
 
           // On-hit riders shared by every damage path below.
           let extra: Partial<GameState> = {};
+          const acc = newHitRiderAcc(s);
           const onHit = (hpDamage: number, killed: boolean) => {
             if (!srcId || result.outcome === 'miss') return;
-            const acc = newHitRiderAcc(s);
             applyHitRiders(s, acc, {
               attackerId: srcId,
               atkCard: srcCard,
@@ -682,14 +690,18 @@ export function createGameStore(
           }
 
           // Normal armor math (armor auras + Equipment fold into flat armor).
-          const armor = heroArmor(s, 'opponent', targetSlot);
+          // Armor Piercing Rounds: ignore Armor Bars and Armor Value this turn.
+          const pierce = !!srcId && taggedThisTurn(s, pierceTag(srcId));
+          const armor = pierce ? 0 : heroArmor(s, 'opponent', targetSlot);
           const baseDmg = effectiveStats(s, src).dmg.value;
           // "Normal Hits ignore Armor Bars" (Anvil): resolve as if bar-less; bars stay intact.
-          const skipBars = ignoresArmorBars(combat, result.outcome);
+          const skipBars = pierce || ignoresArmorBars(combat, result.outcome);
           const hitBars = skipBars ? 0 : bars;
           const hit = applyArmorToHit({ bars: hitBars, armor }, result.outcome, result.damage, baseDmg);
           if (!skipBars && s.armorLockTurn[oppId] !== s.turn) currentArmorBars[oppId] = hit.bars;
-          const hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'opponent', targetSlot, src));
+          let hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'opponent', targetSlot, src));
+          // Deployable Cover soaks up to 40 of the incoming damage.
+          hpDamage -= coverReduction(s, acc, 'opponent', oppId, hpDamage);
           let killed = false;
           if (hpDamage > 0) {
             const next = Math.max(0, cur - hpDamage);
@@ -894,7 +906,10 @@ export function createGameStore(
                 const penalty = attackerId
                   ? echoLeadPenalty(s, 'player', k as SlotId, s.attacksMade[attackerId] ?? 0)
                   : 0;
-                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + penalty, special);
+                const tgt = s.attackTargets[k as SlotId];
+                const tgtId = tgt ? s.opponentBoard[tgt] : null;
+                const holo = tgtId ? holoMarkAcc(s, 'player', tgtId) : 0;
+                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + penalty + holo, special);
               }
               return { resolutionRolls: settled, resolutionResults: results };
             });
@@ -990,6 +1005,14 @@ export function createGameStore(
             const pinned = pinnedTarget(s, id);
             const pinSlot = pinned ? targets.find((t) => s.board[t.slot] === pinned)?.slot : undefined;
             if (pinSlot) plan[a.slot] = pinSlot;
+            // High-Ground Deployment: an unarmed attacker retargets or stands down.
+            if (plan[a.slot] && !highGroundAllows(s, 'player', plan[a.slot]!, a.slot)) {
+              const alt = targets
+                .filter((t) => highGroundAllows(s, 'player', t.slot, a.slot))
+                .sort((x, y) => x.hp - y.hp)[0];
+              if (alt) plan[a.slot] = alt.slot;
+              else delete plan[a.slot];
+            }
             const target = plan[a.slot];
             const tgt = target ? targets.find((t) => t.slot === target) : undefined;
             if (target && tgt && cpuPrefersWeaponStrike(s, a.slot, target, a.dmg, tgt.hp, cpuDifficulty())) {
@@ -1037,6 +1060,10 @@ export function createGameStore(
       /** Show the opponent's End banner, then hand the turn back to the player. */
       const finishOpponentTurn = () => {
         if (!oppActive() || get().winner) return;
+        {
+          const cont = continuousEndOfTurn(get(), 'opponent');
+          if (cont.notices.length) set({ ...cont.patch, notice: makeNotice(`CPU ${cont.notices.join(' · ')}`) });
+        }
         // Scavenge The Dead: draw 1 per player Hero downed this CPU turn, max 2.
         const sc = scavengeDraws(get(), 'opponent');
         if (sc) {
@@ -1154,7 +1181,10 @@ export function createGameStore(
                 const eff = opponentEffectiveStats(s, k as OppSlotId);
                 const attackerId = s.opponentBoard[k as OppSlotId];
                 const special = isSpecialHero(attackerId ? s.opponentCards[attackerId] : undefined);
-                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value, special);
+                const tgt = s.oppAttackTargets[k as OppSlotId];
+                const tgtId = tgt ? s.board[tgt] : null;
+                const holo = tgtId ? holoMarkAcc(s, 'opponent', tgtId) : 0;
+                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + holo, special);
               }
               return { oppResolutionRolls: settled, oppResolutionResults: results };
             });
@@ -1189,7 +1219,8 @@ export function createGameStore(
                 const atkEq = atkEqId ? s.opponentCards[atkEqId] : undefined;
                 const combat = combatHitAbilities(atkCard, atkEq);
                 const maxHp = effectiveStats(s, target).hp.value;
-                const armor = heroArmor(s, 'player', target);
+                const pierce = !!attackerId && taggedThisTurn(s, pierceTag(attackerId));
+                const armor = pierce ? 0 : heroArmor(s, 'player', target);
                 const bars = currentArmorBars[pid] ?? heroMaxBars(s, 'player', target);
                 const baseDmg = opponentEffectiveStats(s, src).dmg.value;
                 const curHp = currentHp[pid] ?? maxHp;
@@ -1218,7 +1249,7 @@ export function createGameStore(
                   } else rider(0, false);
                   continue;
                 }
-                const skipBars = ignoresArmorBars(combat, result.outcome);
+                const skipBars = pierce || ignoresArmorBars(combat, result.outcome);
                 const hit = applyArmorToHit(
                   { bars: skipBars ? 0 : bars, armor },
                   result.outcome,
@@ -1227,7 +1258,8 @@ export function createGameStore(
                 );
                 // Shell Up: bars still absorb the hit but aren't reduced.
                 if (!skipBars && s.armorLockTurn[pid] !== s.turn) currentArmorBars[pid] = hit.bars;
-                const hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'player', target, src));
+                let hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'player', target, src));
+                hpDamage -= coverReduction(s, acc, 'player', pid, hpDamage);
                 let killed = false;
                 if (hpDamage > 0) {
                   const cur = currentHp[pid] ?? maxHp;
@@ -1383,7 +1415,10 @@ export function createGameStore(
         if (!card || card.type !== 'B') return null;
         if (playWindow(card) !== window) return null;
         const ir = parseSpell(card.effect);
-        if (!ir) return null;
+        if (!ir) {
+          // Continuous cards act on their own once face-up.
+          return isKnownContinuous(card) && !abilityCardUnusable(s, card, 'opponent') ? [] : null;
+        }
         // Never waste a card that would do nothing (any difficulty).
         if (abilityCardUnusable(s, card, 'opponent')) return null;
         const d = cpuDifficulty();
@@ -1821,8 +1856,8 @@ export function createGameStore(
      * Replen / Commit) through the shared On-Set engine. Automatic effects apply
      * immediately; the first effect that needs a pick opens `onSetChoice`
      * (optional — the player may skip). Then a material's used-as-material
-     * trigger (Shadow Hack) asks yes/no. Player turn only. Forward Intel (deck
-     * reorder) is parsed but inert.
+     * trigger (Shadow Hack) asks yes/no. Player turn only. Forward Intel
+     * reorders through repeated `onSetChoice` picks.
      */
     const runOnSetTriggers = (cardId: CardId, slotId: SlotId, info: SetInfo) => {
       if (get().activePlayer !== 'player') return;
@@ -1968,6 +2003,13 @@ export function createGameStore(
         set({ dragging: null, notice: makeNotice(wrongWindowNotice(card)) });
         return;
       }
+      if (card?.type === 'C' && slotId !== null && slotId[0] === 'C' && equipRestriction(card)) {
+        const hId = s.board[`A${slotId[1]}` as SlotId];
+        if (!equipAllowedOn(card, hId ? s.cardsById[hId] : undefined)) {
+          set({ dragging: null, notice: makeNotice(`${card.name} can only be equipped to ${equipRestriction(card)!.join(' ')} Heroes`) });
+          return;
+        }
+      }
       if (
         card &&
         playerCanPlayNow(s, card) &&
@@ -2015,7 +2057,13 @@ export function createGameStore(
         return;
       }
       // Next available legal slot in board order; do nothing if there is none.
-      const target = validTargetSlots(s.board, card.type, equipStandsAlone(card))[0];
+      const target = validTargetSlots(s.board, card.type, equipStandsAlone(card)).find(
+        (slot) =>
+          card.type !== 'C' ||
+          slot[0] !== 'C' ||
+          equipAllowedOn(card, s.board[`A${slot[1]}` as SlotId] ? s.cardsById[s.board[`A${slot[1]}` as SlotId]!] : undefined) ||
+          !equipRestriction(card),
+      );
       if (!target) return;
       if (card.type === 'B' && abilityCardGated(card)) return;
       commitPlacement(cardId, card.type, target);
@@ -2237,10 +2285,24 @@ export function createGameStore(
       if (!ch) return;
       if (pick === null) {
         set({ onSetChoice: null });
+        // Forward Intel: keep whatever was already placed, the rest beneath it as-is.
+        if (ch.ordered?.length) applyPlayerOnSet(reorderDeckTop(get(), 'player', [...ch.ordered, ...ch.options]), ch.sourceCardId, ch.abilityName);
         return;
       }
       if (!ch.options.includes(pick)) return;
       const ir = parseAbility(s.cardsById[ch.sourceCardId]?.abilities?.[ch.abilityIndex] ?? '');
+      if (ir.effect.kind === 'peekDeckTop') {
+        // Forward Intel: each pick is the next card to draw; the last one falls into place.
+        const ordered = [...(ch.ordered ?? []), pick];
+        const rest = ch.options.filter((id) => id !== pick);
+        if (rest.length > 1) {
+          set({ onSetChoice: { ...ch, options: rest, ordered } });
+          return;
+        }
+        set({ onSetChoice: null });
+        applyPlayerOnSet(reorderDeckTop(get(), 'player', [...ordered, ...rest]), ch.sourceCardId, ch.abilityName);
+        return;
+      }
       set({ onSetChoice: null });
       applyPlayerOnSet(applyOnSetPick(get(), 'player', ir, pick), ch.sourceCardId, ch.abilityName);
     },
@@ -2518,6 +2580,8 @@ export function createGameStore(
         if (weapon) {
           if (!canStrikeWeapon(s, src, oppSlot)) return s;
           weaponStrikes[src] = true;
+        } else if (legalTargets(s, 'opponent').includes(oppSlot) && !highGroundAllows(s, 'opponent', oppSlot, src)) {
+          return { notice: makeNotice(`${s.opponentCards[s.opponentBoard[oppSlot]!]?.name} can only be targeted by Heroes equipped with a Weapon`) };
         } else if (!legalTargets(s, 'opponent').includes(oppSlot)) {
           const forced = legalTargets(s, 'opponent') as OppSlotId[];
           return {
@@ -2551,6 +2615,7 @@ export function createGameStore(
   trackEquipment(store);
   trackWingman(store);
   trackUnnervingSurvival(store);
+  trackUnconfirmedKill(store);
   return store;
 }
 
@@ -2727,13 +2792,31 @@ function trackUnnervingSurvival(store: StoreApi<GameStore>) {
   });
 }
 
+/** Unconfirmed Kill: the first time it goes from its owner's Hand to the GY,
+ *  it Normal Sets itself (mandatory, both sides). */
+function trackUnconfirmedKill(store: StoreApi<GameStore>) {
+  store.subscribe((s, prev) => {
+    for (const side of ['player', 'opponent'] as const) {
+      const id = unconfirmedKillCandidate(prev, s, side);
+      if (!id) continue;
+      store.setState({ wingmanUsed: { ...store.getState().wingmanUsed, [`uk:${id}`]: true } });
+      setTimeout(() => {
+        if (!store.getState().winner) unnervingSet(store, side, id, 'Unconfirmed Kill');
+      }, 700);
+    }
+  });
+}
+
 /** Normal Set an Unnerving Survival Hero from its owner's GY. */
-export function unnervingSet(store: StoreApi<GameStore>, side: 'player' | 'opponent', id: CardId): boolean {
+export function unnervingSet(store: StoreApi<GameStore>, side: 'player' | 'opponent', id: CardId, label = 'Unnerving Survival'): boolean {
   const st = store.getState();
   const slot = unnervingSlot(st, side, id);
   if (!slot) return false;
   const tag = unnervingTag(st.turn);
-  const usedActivatedAbilities = { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), tag] };
+  const usedActivatedAbilities =
+    label === 'Unnerving Survival'
+      ? { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), tag] }
+      : st.usedActivatedAbilities;
   const name = cardOf(st, side, id)?.name;
   if (side === 'player') {
     store.setState({
@@ -2741,7 +2824,7 @@ export function unnervingSet(store: StoreApi<GameStore>, side: 'player' | 'oppon
       board: { ...st.board, [slot]: id },
       summon: { cardId: id, slotId: slot as SlotId },
       usedActivatedAbilities,
-      notice: makeNotice(`Unnerving Survival — ${name} returns to the field`),
+      notice: makeNotice(`${label} — ${name} returns to the field`),
     });
     setTimeout(() => {
       if (store.getState().summon?.cardId === id) store.setState({ summon: null });
@@ -2753,7 +2836,7 @@ export function unnervingSet(store: StoreApi<GameStore>, side: 'player' | 'oppon
     opponentBoard: { ...st.opponentBoard, [slot]: id },
     oppSummon: { cardId: id, slotId: slot as OppSlotId },
     usedActivatedAbilities,
-    notice: makeNotice(`Unnerving Survival — ${name} returns to the field`),
+    notice: makeNotice(`${label} — ${name} returns to the field`),
   });
   setTimeout(() => {
     if (store.getState().oppSummon?.cardId === id) store.setState({ oppSummon: null });
@@ -2797,6 +2880,10 @@ function trackOppGraveyard(store: StoreApi<GameStore>) {
     // Scavenge The Dead: count enemy Heroes the active side sends field -> GY.
     const down = s.activePlayer === prev.activePlayer ? enemyHeroesDowned(prev, s) : 0;
     if (down) store.setState({ enemyDownThisTurn: store.getState().enemyDownThisTurn + down });
+    if (down) {
+      const td = targetDesignationMill(store.getState(), s.activePlayer === 'opponent' ? 'opponent' : 'player');
+      if (td) store.setState({ ...td.patch, notice: makeNotice(td.notice) });
+    }
     const stamp = (gy: CardId[], prevGy: CardId[], turns: Record<CardId, number> | undefined) => {
       if (gy === prevGy) return null;
       const before = new Set(prevGy);

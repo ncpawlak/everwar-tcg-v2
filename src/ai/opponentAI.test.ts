@@ -164,7 +164,7 @@ describe('CPU turn by difficulty', () => {
     const roma = oppFind(base, (c) => c.name === 'Roma, Jackal Sharpshooter');
     const gun = oppFind(base, (c) => c.subType === 'Weapon');
     const spare = Object.values(base.opponentCards)
-      .filter((c) => c.type === 'B' && c.id !== roma.id)
+      .filter((c) => c.type === 'B' && c.id !== roma.id && c.timing !== 'Battle')
       .slice(0, 3)
       .map((c) => c.id);
     const store = startCpuTurn({

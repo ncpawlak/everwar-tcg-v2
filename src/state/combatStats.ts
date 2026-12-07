@@ -1,7 +1,7 @@
 import type { Card, CardId, GameState, OppCSlotId, OppSlotId, SlotId, StatKey } from './types';
 import { collectAuras, auraStatDelta, type SideField } from '../abilities/auras';
 import type { AuraStat } from '../abilities/abilityIR';
-import { RULE, maxAttacks } from '../abilities/cardRules';
+import { RULE, maxAttacks, thermalDroneAcc } from '../abilities/cardRules';
 
 /**
  * Pure combat-stat math. An A card's shown stats are its base values plus
@@ -200,11 +200,12 @@ export function effectiveStats(state: GameState, aSlot: SlotId): EffectiveStats 
   const turnBuff = aId ? state.turnStatBuffs?.[aId] : undefined;
   const debuff = aId ? state.enemyStatDebuffs?.[aId] : undefined;
   const equip = slotEquipBonus(state, 'player', aSlot);
+  const drone = card ? thermalDroneAcc(state, 'player') : 0;
 
   const line = (stat: StatKey): StatLine => {
     const aDelta = card ? playerAuraDelta(state, card, stat) : 0;
     const sDelta = (selfBuff?.[stat] ?? 0) + (turnBuff?.[stat] ?? 0) + (debuff?.[stat] ?? 0);
-    const delta = aDelta + sDelta + equip[stat];
+    const delta = aDelta + sDelta + equip[stat] + (stat === 'acc' ? drone : 0);
     return { value: base[stat] + delta, delta };
   };
 
@@ -230,12 +231,14 @@ export function opponentEffectiveStats(state: GameState, oppSlot: OppSlotId): Ef
   const selfBuff = aId ? state.activatedStatBuffs?.[aId] : undefined;
   const turnBuff = aId ? state.oppTurnStatBuffs?.[aId] : undefined;
   const equip = slotEquipBonus(state, 'opponent', oppSlot);
+  const drone = card ? thermalDroneAcc(state, 'opponent') : 0;
   const line = (stat: StatKey): StatLine => {
     const delta =
       (card ? opponentAuraDelta(state, card, stat) : 0) +
       (debuff?.[stat] ?? 0) +
       (selfBuff?.[stat] ?? 0) +
       (turnBuff?.[stat] ?? 0) +
+      (stat === 'acc' ? drone : 0) +
       equip[stat];
     return { value: base[stat] + delta, delta };
   };

@@ -9,7 +9,7 @@ import type { CardId, Difficulty, GameState } from '../state/types';
 import type { AbilityIR, SetKind } from '../abilities/abilityIR';
 import { parseAbilities } from '../abilities/parseAbility';
 import { dominationVictims, onSetAbilities, type OnSetHit } from '../abilities/onSet';
-import { equipValue } from '../ai/opponentAI';
+import { cardValue, equipValue } from '../ai/opponentAI';
 import { Draft, cardsOf, equipAt, heroSlotsOf, heroesOf, otherSide, pileOf, type Side } from './sideView';
 
 export interface OnSetResult {
@@ -32,8 +32,21 @@ export const onSetTriggers = (s: GameState, side: Side, cardId: CardId, kind: Se
 export function onSetNeedsPick(ir: AbilityIR): boolean {
   return (
     ir.effect.kind === 'opponentEquipmentToReplen' ||
+    ir.effect.kind === 'peekDeckTop' ||
     (ir.effect.kind === 'recoverFromGraveyard' && ir.effect.to === 'hand')
   );
+}
+
+/** Forward Intel: the top `count` cards of `side`'s Deck, next draw first. */
+export const deckTopCards = (s: GameState, side: Side, count: number): CardId[] => pileOf(s, side, 'deck').slice(-count).reverse();
+
+/** Put `order` (next draw first) back on top of `side`'s Deck. */
+export function reorderDeckTop(s: GameState, side: Side, order: CardId[]): OnSetResult {
+  const deck = pileOf(s, side, 'deck');
+  if (!order.length || !order.every((id) => deck.includes(id))) return { patch: {}, applied: false };
+  const d = new Draft(s);
+  d.setPile(side, 'deck', [...deck.filter((id) => !order.includes(id)), ...[...order].reverse()]);
+  return { patch: d.patch, applied: true, log: `reordered the top ${order.length} cards of the Deck` };
 }
 
 /** Legal picks for a pick-based On-Set effect owned by `side`. */
@@ -49,6 +62,10 @@ export function onSetOptions(s: GameState, side: Side, ir: AbilityIR): CardId[] 
   if (e.kind === 'recoverFromGraveyard' && e.to === 'hand') {
     const cards = cardsOf(s, side);
     return pileOf(s, side, 'graveyard').filter((id) => cards[id]?.type === e.cardType);
+  }
+  if (e.kind === 'peekDeckTop') {
+    const top = deckTopCards(s, side, e.count);
+    return top.length > 1 ? top : [];
   }
   return [];
 }
@@ -69,6 +86,12 @@ export function applyOnSetPick(s: GameState, side: Side, ir: AbilityIR, pick: Ca
     if (!pileOf(s, side, 'graveyard').includes(pick)) return { patch: {}, applied: false };
     d.move(side, 'graveyard', 'hand', [pick]);
     return { patch: d.patch, applied: true };
+  }
+  if (e.kind === 'peekDeckTop') {
+    // One pick: that card goes on top; the rest keep their order beneath it.
+    const top = deckTopCards(s, side, e.count);
+    if (!top.includes(pick)) return { patch: {}, applied: false };
+    return reorderDeckTop(s, side, [pick, ...top.filter((id) => id !== pick)]);
   }
   return { patch: {}, applied: false };
 }
@@ -147,6 +170,10 @@ export function cpuOnSetPick(s: GameState, side: Side, ir: AbilityIR, options: C
   if (ir.effect.kind === 'opponentEquipmentToReplen') {
     const cards = cardsOf(s, otherSide(side));
     return options.reduce((a, b) => (equipValue(cards[b]) > equipValue(cards[a]) ? b : a));
+  }
+  if (ir.effect.kind === 'peekDeckTop') {
+    const cards = cardsOf(s, side);
+    return options.reduce((a, b) => (cardValue(cards[b]) > cardValue(cards[a]) ? b : a));
   }
   return options[0];
 }

@@ -18,6 +18,9 @@ import {
   pileOf,
   sentToGyLastTurn,
   slotOfHero,
+  tagPatch,
+  taggedThisTurn,
+  turnBuffPatch,
   type Side,
 } from './sideView';
 
@@ -90,6 +93,33 @@ export const recoverOptions = (s: GameState, side: Side, sel: DeckCardSelector):
 
 export const handOptions = (s: GameState, side: Side, sel: DeckCardSelector, exclude?: CardId): CardId[] =>
   pileOf(s, side, 'hand').filter((id) => id !== exclude && matchesDeckSelector(cardsOf(s, side)[id], sel));
+
+/** Turn-tag key for a per-Hero "Only 1 <tag> … on a Hero at once" limit. */
+export const allyBuffTag = (tag: string, heroId: CardId) => `${tag}:${heroId}`;
+/** Turn-tag key for a per-side "Only 1 <tag> … per turn" limit. */
+export const teamBuffTag = (tag: string, side: Side) => `${tag}:${side}`;
+/** Turn-tag key marking a Hero whose attacks ignore Armor this turn. */
+export const pierceTag = (heroId: CardId) => `pierce:${heroId}`;
+
+/** Own Heroes an `allyBuff` step may select. */
+export function allyBuffOptions(s: GameState, side: Side, step: Extract<SpellStep, { kind: 'allyBuff' }>): CardId[] {
+  const cards = cardsOf(s, side);
+  return heroesOf(s, side)
+    .filter((h) => {
+      if (step.weaponClass) {
+        const eq = cards[equipAt(s, side, h.slot) ?? ''];
+        if (eq?.subType !== 'Weapon' || (eq.weaponClass ?? '').toLowerCase() !== step.weaponClass.toLowerCase()) return false;
+      }
+      if (step.tag && taggedThisTurn(s, allyBuffTag(step.tag, h.id))) return false;
+      if (step.pierce && !step.stat && taggedThisTurn(s, pierceTag(h.id))) return false;
+      return true;
+    })
+    .map((h) => h.id);
+}
+
+/** Own Heroes a `teamBuff` step buffs. */
+export const teamBuffTargets = (s: GameState, side: Side, step: Extract<SpellStep, { kind: 'teamBuff' }>): CardId[] =>
+  heroesOf(s, side).filter((h) => matchesDeckSelector(h.card, step.select)).map((h) => h.id);
 
 /** Top `count` Hero cards of the Deck, top first. */
 export const topHeroes = (s: GameState, side: Side, count: number): CardId[] =>
@@ -198,6 +228,20 @@ export function beginStep(s: GameState, side: Side, step: SpellStep, memo: Spell
       if (!options.length) return done({ notice: NONE });
       return ask({ kind: 'sendFromHand', prompt: `Send 1 Hero from your Hand to ${step.to === 'graveyard' ? 'the GY' : 'Replen'}`, button: `Send to ${step.to === 'graveyard' ? 'GY' : 'Replen'}`, options });
     }
+    case 'allyBuff': {
+      const options = allyBuffOptions(s, side, step);
+      if (!options.length) return done({ fizzle: true, notice: NONE });
+      const what = step.stat ? `gain +${step.amount} ${step.stat.toUpperCase()}` : 'ignore Armor Bars and Armor Value';
+      return ask({ kind: 'allyBuff', prompt: `Select 1 Hero you control to ${what} until the end of your turn`, button: 'Select', options });
+    }
+    case 'teamBuff': {
+      const ids = teamBuffTargets(s, side, step);
+      if (step.tag && taggedThisTurn(s, teamBuffTag(step.tag, side))) return done({ fizzle: true, notice: `Only 1 "${step.tag}" per turn` });
+      if (!ids.length) return done({ fizzle: true, notice: NONE });
+      d.set(turnBuffPatch(s, side, ids, step.stat, step.amount));
+      if (step.tag) d.set(tagPatch(d.s, teamBuffTag(step.tag, side)));
+      return done({ log: `gave ${ids.length} Hero${ids.length === 1 ? '' : 'es'} +${step.amount} ${step.stat.toUpperCase()}` });
+    }
   }
 }
 
@@ -273,6 +317,14 @@ export function finishStep(s: GameState, side: Side, step: SpellStep, pick: Card
       d.move(side, 'hand', step.to, [pick]);
       return done({ sent: { ids: [pick], to: step.to } });
     }
+    case 'allyBuff': {
+      if (!slotOfHero(s, side, pick) || !allyBuffOptions(s, side, step).includes(pick)) return done({ fizzle: true });
+      if (step.stat) d.set(turnBuffPatch(s, side, [pick], step.stat, step.amount ?? 0));
+      if (step.pierce) d.set(tagPatch(d.s, pierceTag(pick)));
+      if (step.tag) d.set(tagPatch(d.s, allyBuffTag(step.tag, pick)));
+      const what = step.stat ? `+${step.amount} ${step.stat.toUpperCase()}` : 'armor-piercing attacks';
+      return done({ log: `gave ${cards[pick]?.name} ${what}` });
+    }
     default:
       return done();
   }
@@ -343,6 +395,15 @@ export function spellUsable(s: GameState, side: Side, ir: SpellIR, spellId?: Car
         break;
       }
       case 'disturb':
+        break;
+      case 'allyBuff':
+        if (!allyBuffOptions(s, side, step).length) return false;
+        effect = true;
+        break;
+      case 'teamBuff':
+        if (step.tag && taggedThisTurn(s, teamBuffTag(step.tag, side))) return false;
+        if (!teamBuffTargets(s, side, step).length) return false;
+        effect = true;
         break;
     }
   }

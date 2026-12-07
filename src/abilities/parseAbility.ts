@@ -487,12 +487,13 @@ const ON_SET_RULE: ParseRule = {
 
 /**
  * "When this Hero is used as material to Replen Set a "Jackal" Hero, you can send
- *  this Hero to the GY, then send the top card of your opponent's Deck to
- *  Replen." (Shadow Hack). Parsed only for now.
+ *  this Hero to the GY, then Disturb 1 card from your opponent's Deck."
+ *  (Shadow Hack). Disturb = top card(s) to Replen; the older "send the top card
+ *  of your opponent's Deck to Replen" wording is still accepted.
  */
 const USED_AS_MATERIAL_RULE = regexRule(
   new RegExp(
-    `^When this Hero is used as material to ${SET_WORD} an? "([^"]+)" Hero, you can send this Hero to the GY, then send the top (\\d+)? ?cards? of your opponent's Deck to Replen\\.$`,
+    `^When this Hero is used as material to ${SET_WORD} an? "([^"]+)" Hero, you can send this Hero to the GY, then (?:send the top (\\d+)? ?cards? of your opponent's Deck to Replen|Disturb (\\d+)? ?cards? from your opponent's Deck)\\.$`,
     'i',
   ),
   (m, name, raw) => ({
@@ -503,7 +504,7 @@ const USED_AS_MATERIAL_RULE = regexRule(
     materialFor: { side: 'ally', family: m[2] },
     optional: true,
     selfToGraveyard: true,
-    effect: { kind: 'opponentDeckTopToReplen', count: m[3] ? +m[3] : 1 },
+    effect: { kind: 'opponentDeckTopToReplen', count: Number(m[3] ?? m[4] ?? 1) },
     constraints: [],
   }),
 );

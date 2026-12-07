@@ -25,6 +25,9 @@ export interface HitRiderAcc {
   usedActivatedAbilities: GameState['usedActivatedAbilities'];
   /** Random discards the defender owes (Anvil). */
   discards: number;
+  /** Equipment destroyed by its own effect this Resolution (Deployable Cover,
+   *  Mobile Ammo Carrier), either side. */
+  destroyedEquip: CardId[];
   notices: string[];
 }
 
@@ -34,8 +37,37 @@ export const newHitRiderAcc = (s: GameState): HitRiderAcc => ({
   bonusAttacks: { ...s.bonusAttacks },
   usedActivatedAbilities: { ...s.usedActivatedAbilities },
   discards: 0,
+  destroyedEquip: [],
   notices: [],
 });
+
+/** Equipment linked to `side`'s Hero `heroId`, with its C/OC slot. */
+function equipOfHero(s: GameState, side: Side, heroId: CardId): { slot: SlotId | OppCSlotId; id: CardId; card: Card } | null {
+  const h = sideHeroes(s, side).find((x) => x.id === heroId);
+  if (!h) return null;
+  const col = h.slot[h.slot.length - 1];
+  const slot = side === 'player' ? (`C${col}` as SlotId) : (`OC${col}` as OppCSlotId);
+  const id = side === 'player' ? s.board[slot as SlotId] : s.opponentCBoard[slot as OppCSlotId];
+  const card = cardOf(s, side, id);
+  return id && card ? { slot, id, card } : null;
+}
+
+const sideOfHero = (s: GameState, id: CardId): Side | null =>
+  sideHeroes(s, 'player').some((h) => h.id === id) ? 'player' : sideHeroes(s, 'opponent').some((h) => h.id === id) ? 'opponent' : null;
+
+/**
+ * Deployable Cover (auto-used): when `defId` would take `incoming` HP damage,
+ * destroy its Cover and reduce that damage by 40. Returns the reduction.
+ */
+export function coverReduction(s: GameState, acc: HitRiderAcc, defSide: Side, defId: CardId, incoming: number): number {
+  if (incoming <= 0) return 0;
+  const eq = equipOfHero(s, defSide, defId);
+  if (!eq || !RULE.deployableCover(eq.card) || acc.destroyedEquip.includes(eq.id)) return 0;
+  const n = Number(/reduce that incoming damage by (\d+)/i.exec(eq.card.abilities?.join(' ') ?? '')?.[1] ?? 40);
+  acc.destroyedEquip.push(eq.id);
+  acc.notices.push(`${eq.card.name}: incoming damage reduced by ${Math.min(n, incoming)}`);
+  return Math.min(n, incoming);
+}
 
 export interface LandedHit {
   attackerId: CardId;
@@ -76,6 +108,19 @@ export function applyHitRiders(s: GameState, acc: HitRiderAcc, h: LandedHit): vo
     acc.notices.push(`Make An Example: the struck Hero can't attack next turn`);
   }
   if (h.killed && RULE.eliminateDiscard(h.atkEq)) acc.discards++;
+  // Mobile Ammo Carrier (auto-used): a damaging Successful Hit during the
+  // attacker's Battle Phase trades the Carrier for 1 extra attack.
+  const side = sideOfHero(s, h.attackerId);
+  if (dealt && side && side === s.activePlayer) {
+    const carrier = sideHeroes(s, side)
+      .map((x) => equipOfHero(s, side, x.id))
+      .find((e) => e && RULE.ammoCarrier(e.card) && !acc.destroyedEquip.includes(e.id));
+    if (carrier) {
+      acc.destroyedEquip.push(carrier.id);
+      acc.bonusAttacks[h.attackerId] = (acc.bonusAttacks[h.attackerId] ?? 0) + 1;
+      acc.notices.push(`${carrier.card.name}: ${h.atkCard?.name} can make 1 additional attack`);
+    }
+  }
 }
 
 /** The state slice for an accumulator, plus the defender's random discards. */
@@ -85,8 +130,35 @@ export function hitRiderPatch(s: GameState, acc: HitRiderAcc, defender: Side): P
     attackLockTurn: acc.attackLockTurn,
     bonusAttacks: acc.bonusAttacks,
     usedActivatedAbilities: acc.usedActivatedAbilities,
-    ...discardRandom(s, defender, acc.discards),
+    ...destroyEquipPatch(s, acc.destroyedEquip),
+    ...discardRandom({ ...s, ...destroyEquipPatch(s, acc.destroyedEquip) }, defender, acc.discards),
   };
+}
+
+/** Send self-destroyed Equipment (either side) from its C/OC slot to its GY. */
+function destroyEquipPatch(s: GameState, ids: readonly CardId[]): Partial<GameState> {
+  if (!ids.length) return {};
+  const out: Partial<GameState> = {};
+  const board = { ...s.board };
+  const cBoard = { ...s.opponentCBoard };
+  const gy: CardId[] = [];
+  const oGy: CardId[] = [];
+  for (const id of ids) {
+    const p = (Object.keys(board) as SlotId[]).find((k) => k[0] === 'C' && board[k] === id);
+    if (p) {
+      board[p] = null;
+      gy.push(id);
+      continue;
+    }
+    const o = (Object.keys(cBoard) as OppCSlotId[]).find((k) => cBoard[k] === id);
+    if (o) {
+      cBoard[o] = null;
+      oGy.push(id);
+    }
+  }
+  if (gy.length) Object.assign(out, { board, graveyard: [...s.graveyard, ...gy] });
+  if (oGy.length) Object.assign(out, { opponentCBoard: cBoard, opponentGraveyard: [...s.opponentGraveyard, ...oGy] });
+  return out;
 }
 
 /** `side` discards `n` random Hand cards to its GY. */
@@ -182,6 +254,17 @@ export function unnervingCandidate(prev: GameState, s: GameState, side: Side): C
   const fromPile = new Set([...hand, ...replen]);
   const id = gy.find((x) => !before.has(x) && fromPile.has(x) && RULE.unnervingSurvival(cardOf(s, side, x)));
   return id && !used(s, id, unnervingTag(s.turn)) ? id : null;
+}
+
+/** Unconfirmed Kill: a Hero of `side` that just went from its Hand to the GY
+ *  for the first time (marked in `wingmanUsed` under `uk:<id>`). */
+export function unconfirmedKillCandidate(prev: GameState, s: GameState, side: Side): CardId | null {
+  const [gy, prevGy, hand] =
+    side === 'player' ? [s.graveyard, prev.graveyard, prev.hand] : [s.opponentGraveyard, prev.opponentGraveyard, prev.opponentHand];
+  if (gy === prevGy) return null;
+  const before = new Set(prevGy);
+  const fromHand = new Set(hand);
+  return gy.find((x) => !before.has(x) && fromHand.has(x) && !s.wingmanUsed[`uk:${x}`] && RULE.unconfirmedKill(cardOf(s, side, x))) ?? null;
 }
 
 /** Can `side` Normal Set `id` from its GY right now (free slot, no same-name

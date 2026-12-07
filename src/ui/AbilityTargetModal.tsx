@@ -136,7 +136,7 @@ export function OnSetChoiceModal() {
 
   useEffect(() => {
     setSelected(null);
-  }, [ch?.sourceCardId, ch?.abilityIndex]);
+  }, [ch?.sourceCardId, ch?.abilityIndex, ch?.options]);
 
   useEffect(() => {
     if (!ch) return;
@@ -151,11 +151,17 @@ export function OnSetChoiceModal() {
   const source = cardsById[ch.sourceCardId];
   const ir = parseAbility(source?.abilities?.[ch.abilityIndex] ?? '');
   const enemy = ir.effect.kind === 'opponentEquipmentToReplen';
+  const reorder = ir.effect.kind === 'peekDeckTop';
   const lookup = (id: CardId) => cardsById[id] ?? opponentCards[id];
   const tiles = ch.options.map(lookup).filter((c): c is Card => Boolean(c));
   const selectedCard = selected ? lookup(selected) ?? null : null;
-  const verb = enemy ? "send it from your opponent's field to Replen" : 'add it to your Hand';
-  const button = enemy ? 'Send to Replen' : 'Add to Hand';
+  const placed = (ch.ordered ?? []).length;
+  const verb = reorder
+    ? `place it as draw #${placed + 1} (Skip keeps the rest in their current order)`
+    : enemy
+      ? "send it from your opponent's field to Replen"
+      : 'add it to your Hand';
+  const button = reorder ? 'Place Next' : enemy ? 'Send to Replen' : 'Add to Hand';
 
   return (
     <TacticalPanel
@@ -313,6 +319,8 @@ function targetCopy(ir: AbilityIR): { verb: string; button: string } {
         verb: `give them ${ir.effect.amount} ${ir.effect.stat.toUpperCase()} during your opponent's next turn`,
         button: 'Apply Debuff',
       };
+    case 'markEnemy':
+      return { verb: `mark it — your Heroes gain +${ir.effect.amount} ACC attacking it this turn`, button: 'Mark Target' };
     default:
       return { verb: 'apply the buff', button: 'Apply Buff' };
   }

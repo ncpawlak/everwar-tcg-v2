@@ -13,8 +13,8 @@ import { topSpecialOfFamily } from '../abilities/counters';
 import { effectiveStats, opponentEffectiveStats } from '../state/combatStats';
 import { Draft, cardsOf, heroSlotsOf, heroesOf, otherSide, pileOf, slotOfHero, heroAt, type Side } from './sideView';
 
-/** Effects the runtime applies. Others (Holo-Target's mark) stay inert, so a
- *  cost is never paid for nothing. */
+/** Effects the runtime applies. Others stay inert, so a cost is never paid
+ *  for nothing. */
 const ENFORCED_EFFECTS = new Set([
   'selfStatBuff',
   'targetStatBuff',
@@ -26,6 +26,7 @@ const ENFORCED_EFFECTS = new Set([
   'extraAttacks',
   'setFromDeck',
   'revealSetFromDeck',
+  'markEnemy',
 ]);
 const ENFORCED_COSTS = new Set([
   'sendHandToReplen',
@@ -96,8 +97,22 @@ export function costPayable(s: GameState, side: Side, sourceId: CardId, ir: Abil
 export function needsTarget(ir: AbilityIR): boolean {
   const k = ir.effect.kind;
   return (
-    k === 'targetStatBuff' || k === 'healTarget' || k === 'recoverFromGraveyard' || k === 'enemyStatDebuff' || k === 'revealSetFromDeck'
+    k === 'targetStatBuff' || k === 'healTarget' || k === 'recoverFromGraveyard' || k === 'enemyStatDebuff' || k === 'revealSetFromDeck' ||
+    k === 'markEnemy'
   );
+}
+
+/** Holo-Target marks live in `turnTags` as `holo:<side>:<enemyId>:<amount>`. */
+const HOLO = 'holo:';
+
+/** ACC `attackerSide`'s Heroes gain when attacking `defenderId` (Holo-Target mark). */
+export function holoMarkAcc(s: GameState, attackerSide: Side, defenderId: CardId): number {
+  const prefix = `${HOLO}${attackerSide}:${defenderId}:`;
+  let acc = 0;
+  for (const [k, turn] of Object.entries(s.turnTags ?? {})) {
+    if (turn === s.turn && k.startsWith(prefix)) acc += Number(k.slice(prefix.length)) || 0;
+  }
+  return acc;
 }
 
 /** How many targets may be picked (Heavy Suppression: up to 2). */
@@ -131,6 +146,7 @@ export function targetOptions(s: GameState, side: Side, sourceId: CardId, ir: Ab
       return pileOf(s, side, 'graveyard').filter((id) => cards[id]?.type === e.cardType);
     }
     case 'enemyStatDebuff':
+    case 'markEnemy':
       return heroesOf(s, otherSide(side)).map((h) => h.id);
     case 'revealSetFromDeck':
       return revealHits(s, side, ir);
@@ -178,6 +194,8 @@ function effectFeasible(s: GameState, side: Side, sourceId: CardId, ir: AbilityI
     case 'targetStatBuff':
     case 'enemyStatDebuff':
       return e.stat !== 'armor';
+    case 'markEnemy':
+      return e.stat === 'acc';
     default:
       return true;
   }
@@ -339,6 +357,11 @@ export function applyActivation(
       break;
     case 'armorBarsLock':
       d.set({ armorLockTurn: { ...d.s.armorLockTurn, [sourceId]: s.turn + 1 } });
+      break;
+    case 'markEnemy':
+      if (e.stat !== 'acc') break;
+      d.set({ turnTags: { ...d.s.turnTags, [`${HOLO}${side}:${targets[0]}:${e.amount}`]: s.turn } });
+      log = `marks ${cardsOf(s, otherSide(side))[targets[0]]?.name} (+${e.amount} ACC against it)`;
       break;
     case 'extraAttacks': {
       const n = e.count * (e.perCost ? costs.length : 1);

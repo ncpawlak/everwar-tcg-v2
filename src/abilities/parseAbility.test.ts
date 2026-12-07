@@ -327,6 +327,9 @@ describe('P8 parser: On-Set + used-as-material triggers (v3)', () => {
     ['Shadow Hack: When this Hero is used as material to Replen Set a "Jackal" Hero, you can send this Hero to the GY, then send the top card of your opponent\'s Deck to Replen.',
       { trigger: 'usedAsMaterial', setKinds: ['replen'], materialFor: { side: 'ally', family: 'Jackal' }, optional: true, selfToGraveyard: true,
         effect: { kind: 'opponentDeckTopToReplen', count: 1 } }],
+    ['Shadow Hack: When this Hero is used as material to Replen Set a "Jackal" Hero, you can send this Hero to the GY, then Disturb 1 card from your opponent\'s Deck.',
+      { trigger: 'usedAsMaterial', setKinds: ['replen'], materialFor: { side: 'ally', family: 'Jackal' }, selfToGraveyard: true,
+        effect: { kind: 'opponentDeckTopToReplen', count: 1 } }],
   ];
   it.each(cases)('parses %s', (text, expected) => {
     expect(parseAbility(text)).toMatchObject(expected);

@@ -302,6 +302,8 @@ export interface OnSetChoice {
   abilityName: string;
   /** Legal picks (player or opponent card ids). */
   options: CardId[];
+  /** Forward Intel: cards already placed, next draw first. */
+  ordered?: CardId[];
 }
 
 /**
@@ -321,7 +323,8 @@ export type SpellChoiceKind =
   | 'revealHeroes'
   | 'sendOwnHero'
   | 'recoverSentLastTurn'
-  | 'sendFromHand';
+  | 'sendFromHand'
+  | 'allyBuff';
 
 /** What a spell remembers between its steps. */
 export interface SpellMemo {
@@ -453,6 +456,12 @@ export interface GameState {
   abilityCardsPlayed: number;
   /** Equipment whose one-time return-to-Hand already fired (Wingman). */
   wingmanUsed: Record<CardId, true>;
+  /** Turn-stamped (or once-ever) ability flags keyed `<tag>:<id or side>`:
+   *  a value equal to `turn` means "active / used this turn" (Armor Piercing
+   *  Rounds, 10x Scope, Wind Adjustments, Target Designation, Holo-Target,
+   *  Battlefield Scavenge, Reinforcement Chopper); Unconfirmed Kill stores any
+   *  turn as a once-per-game mark. */
+  turnTags: Record<string, number>;
   /** Enemy Heroes eliminated/destroyed during the current turn, from the active side's view (Scavenge). */
   enemyDownThisTurn: number;
   /** Heroes (either side) whose bonus attack is pinned to an enemy Hero this turn (Moonrise). */
