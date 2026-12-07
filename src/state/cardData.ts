@@ -277,6 +277,41 @@ export const ECHO_OVERWATCH_DECK: readonly DeckEntry[] = [
   { name: "Team Contingency", count: 1 },
 ];
 
+/**
+ * DICTATE — "Zero Hour" (Zero control): 23 Heroes + 8 Equipment + 9 Ability = 40.
+ * One armored Shield of Zero soaks attacks while the other Zero Heroes stay
+ * untargetable; Zero-Soldier recurs off discard outlets, Gladiator wipes Normals.
+ */
+export const ZERO_HOUR_DECK: readonly DeckEntry[] = [
+  { name: "Field Hacker", count: 3 },
+  { name: "Zero Path Escort", count: 3 },
+  { name: "Wasteland Soldier", count: 2 },
+  { name: "Shield of Zero", count: 2 },
+  { name: "Sprint Shooter", count: 2 },
+  { name: "Hooded Rifleman", count: 2 },
+  { name: "Masked Nurse", count: 2 },
+  { name: "Zero-Soldier", count: 1 },
+  { name: "Zero-Head", count: 1 },
+  { name: "Zero-Comm", count: 1 },
+  { name: "Zero-Loss", count: 1 },
+  { name: "Byrd, Jackal Support", count: 1 },
+  { name: "Gladiator", count: 1 },
+  { name: "Killswitch", count: 1 },
+  { name: "Tankwalker", count: 2 },
+  { name: "Ballistic Armor Plate", count: 1 },
+  { name: "AX15", count: 2 },
+  { name: "Headhunter", count: 1 },
+  { name: "Whisper", count: 1 },
+  { name: "PSR", count: 1 },
+  { name: "Dictate Reinforcement", count: 2 },
+  { name: "Alliance of Zero", count: 1 },
+  { name: "Team Contingency", count: 1 },
+  { name: "Armor Piercing Rounds", count: 2 },
+  { name: "Disarm", count: 1 },
+  { name: "Battlefield Scavenge", count: 1 },
+  { name: "Black Duffle Bag", count: 1 },
+];
+
 /** Rarity accent chosen by Hero level so higher-level Heroes read as rarer. */
 const RARITY_BY_LEVEL: Record<number, Rarity> = { 1: 'Common', 2: 'Rare', 3: 'Epic', 4: 'Legendary' };
 
@@ -444,14 +479,17 @@ export function opponentDeckCardId(suffix: string): CardId {
 
 /**
  * Build the opponent's deck: the full catalog under the `opp-deck-*` namespace,
- * with the DICTATE "Iron Dictate" 40-card decklist selected and shuffled.
+ * with a 40-card decklist (default DICTATE "Zero Hour") selected and shuffled.
  */
-export function createOpponentDeck(rand: () => number = Math.random): {
+export function createOpponentDeck(
+  rand: () => number = Math.random,
+  decklist: readonly DeckEntry[] = ZERO_HOUR_DECK,
+): {
   cards: Record<CardId, Card>;
   deck: CardId[];
 } {
   const catalog = buildCatalog((word, n) => opponentDeckCardId(`${word}-${n}`));
-  const { cards: dup, deck } = buildDeckFromList(DICTATE_DECK, catalog);
+  const { cards: dup, deck } = buildDeckFromList(decklist, catalog);
   return { cards: { ...catalog, ...dup }, deck: shuffleArray(deck, rand) };
 }
 

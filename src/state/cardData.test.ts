@@ -11,13 +11,14 @@ import {
   COALITION_DECK,
   DICTATE_DECK,
   ECHO_OVERWATCH_DECK,
+  ZERO_HOUR_DECK,
 } from './cardData';
 
 describe('decklist construction rules', () => {
   const catalog = buildCatalog((word, n) => `t-${word}-${n}`);
 
   it('every decklist is 40 cards with at most 1 copy of each unique card', () => {
-    for (const list of [COALITION_DECK, DICTATE_DECK, ECHO_OVERWATCH_DECK]) {
+    for (const list of [COALITION_DECK, DICTATE_DECK, ECHO_OVERWATCH_DECK, ZERO_HOUR_DECK]) {
       expect(buildDeckFromList(list, catalog).deck).toHaveLength(DECK_SIZE);
     }
   });
