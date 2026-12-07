@@ -179,7 +179,7 @@ Board/deck cards shrink via a springable `CardVisual.scale` (`BOARD_CARD_SCALE =
 
 ### Placement rule scope (Phase 2)
 
-`canDrop` = empty **AND** matching type, type-gated **only** (`slotRules.ts:44-51`) — a C card does **not** require its paired A to be filled. This is a deliberate scope choice; relational/adjacency rules are deferred to a future `rules\` layer. `slotRules.test.ts` locks "C-without-A allowed" so tightening it later is a conscious change. **(Phase 6 layered the level/tribute gate on top of this — see the rollup below — without replacing the type gate.)**
+`canDrop` = empty **AND** matching type **AND**, for a C slot, its linked A slot already holds a Hero (`slotRules.ts` `slotPlaceable`). Equipment cannot be placed on an empty column unless its own printed ability allows it (`equipStandsAlone` — "can be placed … without a Hero / in an empty column"); no current card has such an ability. **(Phase 6 layered the level/tribute gate on top of this — see the rollup below — without replacing the type gate.)**
 
 ### Rollup — key load-bearing patterns added in phases 3–6
 
@@ -222,7 +222,7 @@ Full reasoning lives in each dated decision record; this is the orientation summ
 
 11. **`OpeningDeal` timing guard is untestable as written** — real `setTimeout` + module-level `gameStore`. **Recommendation:** lift the guarded "deal N" into a pure sequencer driven by fake timers if the deal logic grows. Carried over, still open.
 
-12. **Layout + rules tests are the D2/D3/D4 regression anchors** — `board\layout.test.ts` (11 tests) guards D2's fan invariants AND Phase 2's grid geometry (A/C pairing, B centered on the A/C x-midpoint, distinct rows); `board\slotRules.test.ts` (6) guards D3's type gating (`validTargetSlots`, wrong-type rejection, C-without-A allowed); `animation\poseSelectors.test.ts` (5) guards D4 (board scale < 1); `state\cardData.test.ts` (5) guards the 12-typed-card interleave; `input\hitTest.test.ts` (3) covers all 12 slots; `state\gameStore.test.ts` (12) covers typed drops + wrong-type-returns-to-hand. Keep them; add the second-camera billboard test (item 2) when the camera moves.
+12. **Layout + rules tests are the D2/D3/D4 regression anchors** — `board\layout.test.ts` (11 tests) guards D2's fan invariants AND Phase 2's grid geometry (A/C pairing, B centered on the A/C x-midpoint, distinct rows); `board\slotRules.test.ts` (6) guards D3's type gating (`validTargetSlots`, wrong-type rejection, C needs its linked A unless the Equipment stands alone); `animation\poseSelectors.test.ts` (5) guards D4 (board scale < 1); `state\cardData.test.ts` (5) guards the 12-typed-card interleave; `input\hitTest.test.ts` (3) covers all 12 slots; `state\gameStore.test.ts` (12) covers typed drops + wrong-type-returns-to-hand. Keep them; add the second-camera billboard test (item 2) when the camera moves.
 
 ## Future extension seams
 

@@ -23,6 +23,8 @@ export function TributeModal() {
   const pending = useGameStore((s) => s.pendingTribute);
   const board = useGameStore((s) => s.board);
   const cardsById = useGameStore((s) => s.cardsById);
+  const heroSetTurn = useGameStore((s) => s.heroSetTurn);
+  const turn = useGameStore((s) => s.turn);
   const confirmTributeSummon = useGameStore((s) => s.confirmTributeSummon);
   const cancelTributeSummon = useGameStore((s) => s.cancelTributeSummon);
 
@@ -47,8 +49,8 @@ export function TributeModal() {
   }, [pending, cancelTributeSummon]);
 
   const materials = useMemo(
-    () => (pending ? boardMaterials(board, cardsById) : []),
-    [pending, board, cardsById],
+    () => (pending ? boardMaterials(board, cardsById, { heroSetTurn, turn }) : []),
+    [pending, board, cardsById, heroSetTurn, turn],
   );
 
   if (!pending) return null;

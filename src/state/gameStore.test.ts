@@ -405,50 +405,6 @@ describe('P2-S02/S08 game store actions', () => {
     expect(s.dragging).toBeNull();
   });
 
-  // TODO(ability-engine phase): re-enable once B-card ability slugs are wired to
-  // the v3 catalog. The old draw1/draw2/graveyardIntoDeck fixture slugs no longer
-  // exist; B-card enactment will be reworked in the ability-parsing slice.
-  it.skip('setting a B card enacts its ability after the showcase (draw 1 / draw 2)', () => {
-    vi.useFakeTimers();
-    const draw1 = storeWithHand(['card-ability-1']); // B1 = draw1
-    draw1.getState().beginDrag('card-ability-1');
-    draw1.getState().dropCard('card-ability-1', 'B1');
-    expect(draw1.getState().hand).toHaveLength(0); // B card left the hand
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
-    expect(draw1.getState().hand).toHaveLength(1); // drew 1
-
-    const draw2 = storeWithHand(['card-ability-4']); // B4 = draw2
-    draw2.getState().beginDrag('card-ability-4');
-    draw2.getState().dropCard('card-ability-4', 'B4');
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
-    expect(draw2.getState().hand).toHaveLength(1); // first card off the deck
-    vi.advanceTimersByTime(MULTI_DRAW_STAGGER_MS);
-    expect(draw2.getState().hand).toHaveLength(2); // second follows after the stagger
-    vi.useRealTimers();
-  });
-
-  // TODO(ability-engine phase): re-enable once B-card ability slugs are wired to
-  // the v3 catalog (graveyardIntoDeck no longer maps to a v3 ability card).
-  it.skip('setting a B card routes the graveyard into the replen pile after the showcase', () => {
-    vi.useFakeTimers();
-    const base = createInitialState();
-    const store = createGameStore({
-      ...base,
-      hand: ['card-ability-2'], // B2 = graveyardIntoDeck (now graveyard -> replen)
-      deck: base.deck.filter((id) => id !== 'card-ability-2' && id !== 'card-hero-1'),
-      graveyard: ['card-hero-1'],
-      phase: 'main',
-    });
-    store.getState().beginDrag('card-ability-2');
-    store.getState().dropCard('card-ability-2', 'B2');
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
-    expect(store.getState().graveyard).toHaveLength(0);
-    // "Shuffle into deck" routes through replen, not the deck itself.
-    expect(store.getState().replen).toContain('card-hero-1');
-    expect(store.getState().deck).not.toContain('card-hero-1');
-    vi.useRealTimers();
-  });
-
   it('dropCard with no slot returns the card to the hand in its original order', () => {
     const store = storeWithHand(['card-hero-6', 'card-ability-1']);
     const handBefore = [...store.getState().hand];
@@ -1445,7 +1401,8 @@ describe('P7-S4 opponent AI (draw + summon)', () => {
         // A free Vanguard, its linked-column Bulwark, and an Arcane.
         // A3 -> O3, C3 -> OC3 (linked to O3), B1 -> OB1.
         opponentHand: ['opp-deck-hero-1', 'opp-deck-equipment-3', 'opp-deck-ability-1'],
-        opponentDeck: [],
+        // Cards left to reveal so the Arcane (Snowmobile Transport) is usable.
+        opponentDeck: Array.from({ length: 10 }, (_, i) => `opp-deck-hero-${i + 2}`),
         opponentBoard: { O1: null, O2: null, O3: null, O4: null },
         opponentBBoard: { OB1: null, OB2: null, OB3: null, OB4: null },
         opponentCBoard: { OC1: null, OC2: null, OC3: null, OC4: null },
@@ -1467,7 +1424,9 @@ describe('P7-S4 opponent AI (draw + summon)', () => {
       // Arcane set to the first open OB-slot (OB1).
       expect(s.opponentBBoard.OB1).toBe('opp-deck-ability-1');
       // All three left the hand.
-      expect(s.opponentHand).toEqual([]);
+      expect(s.opponentHand).not.toContain('opp-deck-hero-1');
+      expect(s.opponentHand).not.toContain('opp-deck-equipment-3');
+      expect(s.opponentHand).not.toContain('opp-deck-ability-1');
       // The last reveal has cleared before Battle.
       expect(s.oppSummon).toBeNull();
     } finally {
@@ -1708,11 +1667,29 @@ describe('P8 activated abilities (heal + GY recovery)', () => {
   });
 });
 
-describe.skip('P8-S05 pile abilities', () => {
+describe('pile abilities (on-sent prompts, in-pile activation)', () => {
+  // No v3 catalog Hero carries these generic pile abilities yet, so the fixture
+  // Hero gets them injected.
+  const pileBase = (): GameState => {
+    const base = createInitialState();
+    const hero = base.cardsById['card-hero-5'];
+    return {
+      ...base,
+      cardsById: {
+        ...base.cardsById,
+        'card-hero-5': {
+          ...hero,
+          abilities: [
+            'Salvage Beacon: When this Hero is sent to the Graveyard: draw 1 card.',
+            'Field Cache: While this Hero is in your Replen pile, you can: return it to your Hand.',
+          ],
+        },
+      },
+    };
+  };
   it('destroyZoneA fires an on-sent prompt after the send, and Use draws a card', () => {
     vi.useFakeTimers();
-    const base = createInitialState();
-    // card-hero-5 = Tundra Rifleman (Salvage Beacon: on-sent to Graveyard, draw 1).
+    const base = pileBase();
     const store = createGameStore({
       ...base,
       board: { ...base.board, A1: 'card-hero-5' },
@@ -1739,7 +1716,7 @@ describe.skip('P8-S05 pile abilities', () => {
 
   it('declining an on-sent prompt draws nothing', () => {
     vi.useFakeTimers();
-    const base = createInitialState();
+    const base = pileBase();
     const store = createGameStore({
       ...base,
       board: { ...base.board, A1: 'card-hero-5' },
@@ -1757,7 +1734,7 @@ describe.skip('P8-S05 pile abilities', () => {
 
   it('does not prompt on the opponent turn', () => {
     vi.useFakeTimers();
-    const base = createInitialState();
+    const base = pileBase();
     const store = createGameStore({
       ...base,
       board: { ...base.board, A1: 'card-hero-5' },
@@ -1772,8 +1749,7 @@ describe.skip('P8-S05 pile abilities', () => {
 
   it('activatePileAbility returns a Field Cache Hero from Replen to the Hand and closes the pop-up', () => {
     vi.useFakeTimers();
-    const base = createInitialState();
-    // card-hero-5 also carries Field Cache (in-Replen: return it to Hand).
+    const base = pileBase();
     const store = createGameStore({
       ...base,
       deck: base.deck.filter((id) => id !== 'card-hero-5'),
@@ -1792,7 +1768,7 @@ describe.skip('P8-S05 pile abilities', () => {
   });
 
   it('activatePileAbility is a no-op outside the player Main phase', () => {
-    const base = createInitialState();
+    const base = pileBase();
     const store = createGameStore({
       ...base,
       deck: base.deck.filter((id) => id !== 'card-hero-5'),
@@ -2297,14 +2273,15 @@ describe('B-card spells', () => {
     vi.useRealTimers();
   });
 
-  it('a Hand cost with nothing to pay fizzles the spell', () => {
+  it('a Hand cost with nothing to pay blocks the spell (it stays in Hand)', () => {
     vi.useFakeTimers();
     const store = storeWithHand(['card-ability-8']);
     store.getState().beginDrag('card-ability-8');
     store.getState().dropCard('card-ability-8', 'B1');
     vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
     expect(store.getState().spellCost).toBeNull();
-    expect(store.getState().hand).toHaveLength(0);
+    expect(store.getState().hand).toEqual(['card-ability-8']);
+    expect(store.getState().board.B1).toBeNull();
     vi.useRealTimers();
   });
 
@@ -2315,6 +2292,44 @@ describe('B-card spells', () => {
     store.getState().dropCard('card-ability-20', 'B1');
     vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + MULTI_DRAW_STAGGER_MS * 2);
     expect(store.getState().hand).toHaveLength(2);
+    vi.useRealTimers();
+  });
+
+  it('play windows: Main Ability Cards only in Main, Battle ones only in your Battle phase', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const main = 'card-ability-20'; // The Armory (Main)
+    const armory = base.cardsById[main];
+    const battle = { ...armory, id: 'card-battle-test', timing: 'Battle' };
+    const make = (phase: GameState['phase']) =>
+      createGameStore({
+        ...base,
+        cardsById: { ...base.cardsById, [battle.id]: battle },
+        hand: [main, battle.id],
+        deck: base.deck.filter((id) => id !== main),
+        phase,
+        turn: 2,
+      });
+    const drop = (store: ReturnType<typeof make>, id: string) => {
+      store.getState().beginDrag(id);
+      store.getState().dropCard(id, 'B1');
+    };
+
+    const inMain = make('main');
+    drop(inMain, battle.id);
+    expect(inMain.getState().board.B1).toBeNull();
+    expect(inMain.getState().notice?.text).toMatch(/Battle phase/);
+    inMain.getState().autoPlaceCard(battle.id);
+    expect(inMain.getState().board.B1).toBeNull();
+
+    const inBattle = make('battle');
+    drop(inBattle, main);
+    expect(inBattle.getState().board.B1).toBeNull();
+    expect(inBattle.getState().notice?.text).toMatch(/Main phase/);
+    drop(inBattle, battle.id);
+    expect(inBattle.getState().board.B1).toBe(battle.id);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + MULTI_DRAW_STAGGER_MS * 2);
+    expect(inBattle.getState().hand).toHaveLength(3); // Main card + 2 drawn
     vi.useRealTimers();
   });
 
@@ -2363,14 +2378,15 @@ describe('B-card spells', () => {
     vi.useRealTimers();
   });
 
-  it('Man Down!: fizzles without a Coalition loss last turn', () => {
+  it("Man Down!: can't be played without a Coalition loss last turn", () => {
     vi.useFakeTimers();
     const base = createInitialState();
     const spell = 'card-ability-6';
     const deck = base.deck.filter((id) => id !== spell);
     const store = createGameStore({ ...base, hand: [spell], deck, phase: 'main', turn: 3 });
     cast(store, spell);
-    expect(store.getState().hand).toHaveLength(0);
+    expect(store.getState().hand).toEqual([spell]);
+    expect(store.getState().board.B1).toBeNull();
     expect(store.getState().deck).toHaveLength(deck.length);
     vi.useRealTimers();
   });
@@ -2424,7 +2440,7 @@ describe('B-card spells', () => {
     vi.useRealTimers();
   });
 
-  it('Big Weapon Drop: fizzles with no unequipped Heavy Hero', () => {
+  it("Big Weapon Drop: can't be played (or quick-set) with no unequipped Heavy Hero", () => {
     vi.useFakeTimers();
     const base = createInitialState();
     const spell = 'card-ability-9';
@@ -2432,7 +2448,44 @@ describe('B-card spells', () => {
     const store = createGameStore({ ...base, hand: [spell], deck, phase: 'main' });
     cast(store, spell);
     expect(store.getState().spellChoice).toBeNull();
-    expect(store.getState().replen).toHaveLength(0);
+    expect(store.getState().hand).toEqual([spell]);
+    expect(store.getState().board.B1).toBeNull();
+    expect(store.getState().notice?.text).toMatch(/can't be played/);
+    store.getState().autoPlaceCard(spell);
+    expect(store.getState().hand).toEqual([spell]);
+    expect(store.getState().abilityCardsPlayed).toBe(0);
+    vi.useRealTimers();
+  });
+});
+
+describe('tribute materials Set this turn', () => {
+  it("a Hero Set this turn can't be a Replen Set material", () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const hand = ['card-hero-1', 'card-hero-40']; // Lv1, Lv3 (needs 3)
+    const store = createGameStore({
+      ...base,
+      hand,
+      deck: base.deck.filter((id) => !hand.includes(id) && id !== 'card-hero-17'),
+      board: { ...base.board, A2: 'card-hero-17' }, // Lv2, Set on an earlier turn
+      phase: 'main',
+      turn: 3,
+    });
+    store.getState().beginDrag('card-hero-1');
+    store.getState().dropCard('card-hero-1', 'A1');
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    expect(store.getState().heroSetTurn['card-hero-1']).toBe(3);
+    // 1 + 2 = 3, but the Lv1 was Set this turn → no legal materials.
+    store.getState().beginDrag('card-hero-40');
+    store.getState().dropCard('card-hero-40', 'A3');
+    expect(store.getState().pendingTribute).toBeNull();
+    store.getState().autoPlaceCard('card-hero-40');
+    expect(store.getState().pendingTribute).toBeNull();
+    // Even a forced confirm is rejected.
+    store.setState({ pendingTribute: { cardId: 'card-hero-40' } });
+    store.getState().confirmTributeSummon(['A1', 'A2']);
+    expect(store.getState().board.A1).toBe('card-hero-1');
+    expect(store.getState().pendingSummon).toBeNull();
     vi.useRealTimers();
   });
 });

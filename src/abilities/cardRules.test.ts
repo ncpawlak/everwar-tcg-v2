@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { abilityCardBlocked, echoLeadPenalty, legalTargets, maxAttacks } from './cardRules';
+import { abilityCardBlocked, abilityCardUnusable, echoLeadPenalty, legalTargets, maxAttacks } from './cardRules';
 import { createInitialState } from '../state/cardData';
 import { createGameStore } from '../state/gameStore';
 import { heroCanAttack } from '../state/combatStats';
@@ -67,6 +67,17 @@ describe('card rules', () => {
     const jam: GameState = { ...s, opponentBoard: { ...s.opponentBoard, O1: theirs(s, 'Killswitch').id } };
     expect(abilityCardBlocked(jam, cont)).toMatch(/Comm Jam/);
     expect(abilityCardBlocked(jam, spell)).toBeNull();
+  });
+
+  it('an Ability Card that would do nothing is unusable (player and CPU)', () => {
+    const s = createInitialState();
+    const drop = mine(s, 'Big Weapon Drop');
+    const heavy = firstOther(s.cardsById, (c) => c.type === 'A' && c.subType === 'Heavy', []);
+    expect(abilityCardUnusable(s, drop, 'player')).toMatch(/can't be played/);
+    expect(abilityCardUnusable({ ...s, board: { ...s.board, A1: heavy.id } }, drop, 'player')).toBeNull();
+    const snow = theirs(s, 'Snowmobile Transport');
+    expect(abilityCardUnusable(s, snow, 'opponent')).toBeNull();
+    expect(abilityCardUnusable({ ...s, opponentDeck: [] }, snow, 'opponent')).toMatch(/can't be played/);
   });
 });
 

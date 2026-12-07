@@ -9,6 +9,7 @@ import type { Card, CardId, GameState, OppCSlotId, OppSlotId, SlotId } from '../
 import { parseAbilities } from './parseAbility';
 import { matchesSelector } from './auras';
 import type { AbilityIR } from './abilityIR';
+import { matchesDeckSelector, parseSpell, spellUsable, type SpellContext } from './spells';
 
 const has = (card: Card | undefined, re: RegExp) => !!card?.abilities?.some((a) => re.test(a));
 
@@ -154,4 +155,67 @@ export function abilityCardBlocked(s: GameState, card: Card): string | null {
     }
   }
   return null;
+}
+
+/** The spell-usability view of one side's state (`spellId` is left out of the Hand). */
+export function spellContext(s: GameState, side: Side, spellId: CardId): SpellContext {
+  if (side === 'player') {
+    return {
+      deck: s.deck,
+      hand: s.hand.filter((id) => id !== spellId),
+      lookup: s.cardsById,
+      unequippedAllies: (['A1', 'A2', 'A3', 'A4'] as SlotId[]).flatMap((a) => {
+        const id = s.board[a];
+        return id && !s.board[`C${a[1]}` as SlotId] && s.cardsById[id] ? [s.cardsById[id]] : [];
+      }),
+      lostLastTurn: (sel) =>
+        (s.playerHeroLosses ?? []).some((l) => l.turn === s.turn - 1 && matchesDeckSelector(s.cardsById[l.cardId], sel)),
+    };
+  }
+  return {
+    deck: s.opponentDeck,
+    hand: s.opponentHand.filter((id) => id !== spellId),
+    lookup: s.opponentCards,
+    unequippedAllies: (['O1', 'O2', 'O3', 'O4'] as OppSlotId[]).flatMap((o) => {
+      const id = s.opponentBoard[o];
+      return id && !s.opponentCBoard[`OC${o[1]}` as OppCSlotId] && s.opponentCards[id] ? [s.opponentCards[id]] : [];
+    }),
+    lostLastTurn: (sel) =>
+      s.opponentGraveyard.some(
+        (id) => (s.oppGySentTurn ?? {})[id] === s.turn - 1 && matchesDeckSelector(s.opponentCards[id], sel),
+      ),
+  };
+}
+
+/** Why `side` can't play Ability Card `card` now because it would do nothing
+ *  (no legal target, unpayable cost, failed condition), or null. Cards whose
+ *  text isn't a parsed spell are never blocked here. */
+export function abilityCardUnusable(s: GameState, card: Card, side: Side = 'player'): string | null {
+  if (card.type !== 'B') return null;
+  const ir = parseSpell(card.effect);
+  if (!ir || spellUsable(ir, spellContext(s, side, card.id))) return null;
+  return `${card.name}: no applicable cards — it can't be played now`;
+}
+
+/** The phase a card is played in: Battle-timed Ability Cards in your Battle
+ *  phase, everything else (Heroes, Equipment, Main/Cont. Ability Cards) in Main. */
+export function playWindow(card: Card): 'main' | 'battle' {
+  return card.type === 'B' && (card.timing ?? '').toLowerCase() === 'battle' ? 'battle' : 'main';
+}
+
+/** True when it's the player's turn and `card`'s play window is the current phase. */
+export function playerCanPlayNow(s: GameState, card: Card): boolean {
+  return s.activePlayer === 'player' && s.phase === playWindow(card);
+}
+
+/** Why `card` can't be played in the current phase. */
+export function wrongWindowNotice(card: Card): string {
+  return playWindow(card) === 'battle'
+    ? `${card.name} is a Battle card — play it during your Battle phase`
+    : `${card.name} can only be played during your Main phase`;
+}
+
+/** Every reason the player can't play Ability Card `card` right now, or null. */
+export function playerAbilityCardBlocked(s: GameState, card: Card): string | null {
+  return abilityCardBlocked(s, card) ?? abilityCardUnusable(s, card, 'player');
 }

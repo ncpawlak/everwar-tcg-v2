@@ -35,14 +35,15 @@ export function resolveLinkedTarget(
   board: GameState['board'],
   rawSlot: SlotId | null,
   cardType: CardType,
+  standsAlone = false,
 ): SlotId | null {
   if (rawSlot === null) return null;
   const zone = slotType(rawSlot);
   if ((cardType === 'A' || cardType === 'C') && (zone === 'A' || zone === 'C')) {
     const target = `${cardType}${rawSlot[1]}` as SlotId;
-    return slotPlaceable(board, target, cardType) ? target : null;
+    return slotPlaceable(board, target, cardType, standsAlone) ? target : null;
   }
-  return slotPlaceable(board, rawSlot, cardType) ? rawSlot : null;
+  return slotPlaceable(board, rawSlot, cardType, standsAlone) ? rawSlot : null;
 }
 
 /**
@@ -71,29 +72,41 @@ export function slotHighlighted(
   board: GameState['board'],
   slotId: SlotId,
   cardType: CardType,
+  standsAlone = false,
 ): boolean {
   const zone = slotType(slotId);
   if ((cardType === 'A' || cardType === 'C') && (zone === 'A' || zone === 'C')) {
     const target = `${cardType}${slotId[1]}` as SlotId;
-    return slotPlaceable(board, target, cardType);
+    return slotPlaceable(board, target, cardType, standsAlone);
   }
-  return slotPlaceable(board, slotId, cardType);
+  return slotPlaceable(board, slotId, cardType, standsAlone);
 }
 
 /**
- * Phase 3 placement gate: a slot may hold a card only when it is empty, its type
+ * Placement gate: a slot may hold a card only when it is empty, its type
  * matches, AND — for a C slot — its linked A slot is already occupied. C cards
  * are supports that attach to a deployed A card, so they cannot be set on an
- * empty column.
+ * empty column unless the Equipment's own ability allows it (`standsAlone`).
  */
 export function slotPlaceable(
   board: GameState['board'],
   slotId: SlotId,
   cardType: CardType,
+  standsAlone = false,
 ): boolean {
   if (!isSlotEmpty(board, slotId) || !slotAcceptsType(slotId, cardType)) return false;
-  if (slotType(slotId) === 'C') return !isSlotEmpty(board, linkedASlot(slotId));
+  if (slotType(slotId) === 'C' && !standsAlone) return !isSlotEmpty(board, linkedASlot(slotId));
   return true;
+}
+
+/** Equipment whose printed ability lets it be placed in a column with no Hero. */
+export function equipStandsAlone(card: Card | undefined): boolean {
+  return (
+    card?.type === 'C' &&
+    !!card.abilities?.some((a) =>
+      /can be (?:placed|set|equipped|played)\b[^.]*\b(?:without (?:a|an equipped) Hero|(?:in|on|to) an? empty (?:column|zone|area))/i.test(a),
+    )
+  );
 }
 
 /** Slots with no card, in iteration order. */
@@ -109,8 +122,9 @@ export function emptySlots(board: GameState['board']): SlotId[] {
 export function validTargetSlots(
   board: GameState['board'],
   cardType: CardType,
+  standsAlone = false,
 ): SlotId[] {
-  return SLOT_IDS.filter((slotId) => slotPlaceable(board, slotId, cardType));
+  return SLOT_IDS.filter((slotId) => slotPlaceable(board, slotId, cardType, standsAlone));
 }
 
 /**
@@ -121,9 +135,10 @@ export function canDrop(
   board: GameState['board'],
   slotId: SlotId | null,
   cardType: CardType,
+  standsAlone = false,
 ): boolean {
   if (slotId === null) return false;
-  return slotPlaceable(board, slotId, cardType);
+  return slotPlaceable(board, slotId, cardType, standsAlone);
 }
 
 /* ─────────────────────────── Tribute summon (levels) ─────────────────────────
@@ -174,17 +189,30 @@ export function tributeSetKind(card: Card, materials: Card[]): SetKind | null {
   return null;
 }
 
+/** When Heroes were Set, so ones Set this turn can be excluded as materials. */
+export interface SetTurnInfo {
+  heroSetTurn?: Record<string, number>;
+  turn: number;
+}
+
+/** A Hero Set this turn can't be used as a Replen/Commit Set material. */
+export function setThisTurn(cardId: string, info?: SetTurnInfo): boolean {
+  return !!info && info.heroSetTurn?.[cardId] === info.turn;
+}
+
 /** Summon levels of the A-cards currently on the player's board — the pool of
- * tribute materials, keyed by their A-slot id. */
+ * tribute materials, keyed by their A-slot id. With `info`, Heroes Set this
+ * turn are left out (they can't be materials yet). */
 export function boardMaterials(
   board: GameState['board'],
   cardsById: Record<string, Card>,
+  info?: SetTurnInfo,
 ): { slotId: SlotId; cardId: string; level: number }[] {
   const out: { slotId: SlotId; cardId: string; level: number }[] = [];
   for (const slotId of SLOT_IDS) {
     if (slotType(slotId) !== 'A') continue;
     const cardId = board[slotId];
-    if (!cardId) continue;
+    if (!cardId || setThisTurn(cardId, info)) continue;
     const card = cardsById[cardId];
     if (!card) continue;
     out.push({ slotId, cardId, level: card.level ?? 1 });
@@ -209,9 +237,10 @@ export function canAffordTribute(
   board: GameState['board'],
   cardsById: Record<string, Card>,
   card: Card,
+  info?: SetTurnInfo,
 ): boolean {
   const target = card.level ?? 0;
-  const pool = boardMaterials(board, cardsById);
+  const pool = boardMaterials(board, cardsById, info);
   if (hasSubsetSum(pool.map((m) => m.level), target)) return true;
   return setPermissions(card).some((p) => {
     if (!p.materials || p.setKind === 'normal') return false;
@@ -232,13 +261,14 @@ export function slotHighlightedForCard(
   cardsById: Record<string, Card>,
   slotId: SlotId,
   card: Card,
+  info?: SetTurnInfo,
 ): boolean {
   if (requiresTribute(card)) {
-    if (!canAffordTribute(board, cardsById, card)) return false;
+    if (!canAffordTribute(board, cardsById, card, info)) return false;
     const zone = slotType(slotId);
     return zone === 'A' || zone === 'C';
   }
-  return slotHighlighted(board, slotId, card.type);
+  return slotHighlighted(board, slotId, card.type, equipStandsAlone(card));
 }
 
 /**
@@ -251,11 +281,12 @@ export function canDropCard(
   cardsById: Record<string, Card>,
   slotId: SlotId | null,
   card: Card,
+  info?: SetTurnInfo,
 ): boolean {
   if (requiresTribute(card)) {
-    if (slotId === null || !canAffordTribute(board, cardsById, card)) return false;
+    if (slotId === null || !canAffordTribute(board, cardsById, card, info)) return false;
     const zone = slotType(slotId);
     return zone === 'A' || zone === 'C';
   }
-  return canDrop(board, slotId, card.type);
+  return canDrop(board, slotId, card.type, equipStandsAlone(card));
 }

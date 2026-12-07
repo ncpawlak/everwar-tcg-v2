@@ -17,6 +17,7 @@ import { slotType } from '../state/types';
 import type { SlotId } from '../state/types';
 import { slotHighlightedForCard } from '../board/slotRules';
 import { pileHasActivatable } from '../abilities/pile';
+import { playerAbilityCardBlocked, playerCanPlayNow } from '../abilities/cardRules';
 
 /**
  * The 12 typed placement slots plus the labeled graveyard/replen placeholders.
@@ -32,6 +33,16 @@ export function SlotView() {
   const dragCard = useGameStore((s) =>
     s.dragging ? (s.cardsById[s.dragging.cardId] ?? null) : null,
   );
+  // An Ability Card that can't be played right now lights no slot, and no card
+  // lights a slot outside its play window.
+  const dragBlocked = useGameStore((s) => {
+    const c = s.dragging ? s.cardsById[s.dragging.cardId] : undefined;
+    if (!c) return false;
+    return !playerCanPlayNow(s, c) || (c.type === 'B' && !!playerAbilityCardBlocked(s, c));
+  });
+  // Heroes Set this turn can't be tribute materials.
+  const heroSetTurn = useGameStore((s) => s.heroSetTurn);
+  const turn = useGameStore((s) => s.turn);
   const attackTargets = useGameStore((s) => s.attackTargets);
   const targeting = useGameStore((s) => s.targeting);
   const phase = useGameStore((s) => s.phase);
@@ -55,7 +66,8 @@ export function SlotView() {
         const dragHighlight =
           pendingSummon === null &&
           dragCard !== null &&
-          slotHighlightedForCard(board, cardsById, slotId, dragCard);
+          !dragBlocked &&
+          slotHighlightedForCard(board, cardsById, slotId, dragCard, { heroSetTurn, turn });
         // A declared attacker (or the column currently being aimed) lights up its
         // whole linked column (A + C zone) through Battle/Resolution.
         const col = `A${slotId[1]}` as SlotId;

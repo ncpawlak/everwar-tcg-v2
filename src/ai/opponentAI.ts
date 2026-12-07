@@ -1,5 +1,5 @@
 import type { Card, CardId, Difficulty, GameState, OppCSlotId, OppSlotId, SlotId } from '../state/types';
-import { requiresTribute, tributeSetKind } from '../board/slotRules';
+import { requiresTribute, setThisTurn, tributeSetKind } from '../board/slotRules';
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
 
@@ -52,16 +52,18 @@ export interface TributePlan {
  */
 export function planTribute(s: GameState, difficulty: Difficulty): TributePlan | null {
   if (difficulty === 'easy') return null;
-  const field = OPP_SLOT_IDS.flatMap((o) => {
+  const onField = OPP_SLOT_IDS.flatMap((o) => {
     const id = s.opponentBoard[o];
     const c = id ? s.opponentCards[id] : undefined;
     return id && c ? [{ slot: o, card: c }] : [];
   });
+  // Heroes Set this turn can't be materials (but still count for Unique clashes).
+  const field = onField.filter((f) => !setThisTurn(f.card.id, s));
   if (field.length === 0) return null;
   const candidates = s.opponentHand
     .map((id) => s.opponentCards[id])
     .filter((c): c is Card => !!c && c.type === 'A' && requiresTribute(c))
-    .filter((c) => !(c.unique && field.some((f) => f.card.name === c.name)))
+    .filter((c) => !(c.unique && onField.some((f) => f.card.name === c.name)))
     .sort((a, b) => heroValue(b) - heroValue(a));
   for (const card of candidates) {
     let best: { slots: OppSlotId[]; kind: SetKind; cost: number } | null = null;

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   canDrop,
+  boardMaterials,
   canDropCard,
   canAffordTribute,
   emptySlots,
@@ -14,9 +15,10 @@ import {
   slotHighlighted,
   slotHighlightedForCard,
   validTargetSlots,
+  equipStandsAlone,
 } from './slotRules';
 import { createEmptyBoard, createInitialState } from '../state/cardData';
-import type { GameState } from '../state/types';
+import type { Card, GameState } from '../state/types';
 
 const withCards = (occupied: Partial<GameState['board']>): GameState['board'] => ({
   ...createEmptyBoard(),
@@ -64,6 +66,16 @@ describe('P2-S03 slot rules', () => {
     expect(canDrop(b, 'C2', 'C')).toBe(true);
     expect(canDrop(b, 'C1', 'C')).toBe(false);
     expect(validTargetSlots(b, 'C')).toEqual(['C2']);
+  });
+
+  it('Equipment whose ability allows it can be placed on an empty column', () => {
+    const plain = { id: 'e1', type: 'C', abilities: [] } as unknown as Card;
+    const alone = { id: 'e2', type: 'C', abilities: ['This card can be placed in an empty column.'] } as unknown as Card;
+    expect(equipStandsAlone(plain)).toBe(false);
+    expect(equipStandsAlone(alone)).toBe(true);
+    const board = createEmptyBoard();
+    expect(canDropCard(board, {}, 'C1', plain)).toBe(false);
+    expect(canDropCard(board, {}, 'C1', alone)).toBe(true);
   });
 
   it('resolveLinkedTarget maps either linked zone to the card own-type slot', () => {
@@ -152,6 +164,18 @@ describe('tribute-summon rules (level-3 A cards)', () => {
     expect(canDropCard(withMats, cardsById, 'A1', a4)).toBe(true);
     // B zones are never a tribute drop target.
     expect(canDropCard(withMats, cardsById, 'B1', a4)).toBe(false);
+  });
+
+  it('Heroes Set this turn are not tribute materials', () => {
+    const a4 = cardsById['card-hero-40']; // needs 3
+    const board = withCards({ A1: 'card-hero-1', A2: 'card-hero-17' }); // 1+2
+    const fresh = { heroSetTurn: { 'card-hero-1': 5 }, turn: 5 };
+    expect(boardMaterials(board, cardsById, fresh).map((m) => m.cardId)).toEqual(['card-hero-17']);
+    expect(canAffordTribute(board, cardsById, a4, fresh)).toBe(false);
+    expect(canDropCard(board, cardsById, 'A3', a4, fresh)).toBe(false);
+    expect(slotHighlightedForCard(board, cardsById, 'A3', a4, fresh)).toBe(false);
+    // Set on an earlier turn → usable again.
+    expect(canAffordTribute(board, cardsById, a4, { ...fresh, turn: 6 })).toBe(true);
   });
 });
 

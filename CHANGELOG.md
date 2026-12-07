@@ -20,6 +20,25 @@
 
 ## [Unreleased]
 
+## [0.9.2] — Battle-phase timing, Equipment placement, test cleanup
+
+#### Added
+- **Battle-phase Ability Cards.** B cards with Battle timing can now be played by the player during their own Battle phase (drag-drop, quick-set, drag highlight); Main-timed cards stay Main-only. Playing in the wrong window shows a notice. New `playWindow` / `playerCanPlayNow` / `wrongWindowNotice` (`cardRules.ts`); the CPU planner shares `playWindow`.
+
+#### Changed
+- **Equipment needs a linked Hero** unless the Equipment's ability text explicitly lets it be placed in an empty column (`equipStandsAlone`, `slotRules.ts`); placement helpers take an optional `standsAlone` flag.
+
+#### Tests
+- Removed two obsolete skipped B-card tests (old pre-v3 slugs; the behaviour is covered by the current Ability Card tests).
+- Re-enabled the pile-ability suite (on-sent prompt, in-pile return) with injected ability text; no skipped tests remain.
+- Added tests for play windows and stand-alone Equipment.
+
+## [0.9.1] — Gameplay rules fixes
+
+#### Fixed
+- **Unusable Ability Cards can't be played.** A parsed spell that would do nothing (no unequipped matching Hero / no matching Deck card for Big Weapon Drop, unpayable Hand cost, failed "lost last turn" condition, nothing to draw / reveal / search) is now blocked for the player (drag-drop, quick-set, slot highlight; a notice explains why) and the CPU (every difficulty). New pure `spellUsable` (`spells.ts`) and `abilityCardUnusable` / `playerAbilityCardBlocked` (`cardRules.ts`).
+- **Heroes Set this turn are no longer Replen / Commit Set materials**, for the player (affordability, highlight, material picker, confirm validation) and the CPU tribute planner. `boardMaterials` / `canAffordTribute` / `canDropCard` / `slotHighlightedForCard` take an optional `{ heroSetTurn, turn }`.
+
 ## [0.9.0] — Card graphics & format refresh
 
 ### Everwar — Military sci-fi visual pass ✅
