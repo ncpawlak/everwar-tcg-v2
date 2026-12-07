@@ -32,6 +32,7 @@
 - **Board**: tactical hex playmat texture (faction-tinted halves, hazard centre line) and painted slot deployment pads (player teal / opponent red / gold highlight) replacing outlined planes + floating letters.
 - **Lighting**: hemisphere fill, warm key and cool rim light.
 - **Inspection panel** header shows the same painted card face.
+- **Card-selection sub-menus** (Pile Search, Replen / Commit Set, ability cost / target, On-Set choice, spell cost / choice) share a new `src/ui/tacticalUi.tsx` kit: chamfered gunmetal panel with brass rim and hazard stripe, painted card-face tiles with brass selection ring and check badge, pulsing ring for activatable pile cards, header readouts, tactical buttons. Replen / Commit Set adds a segmented level gauge and thumbnail Equipment-keep chips; the picker detail strip shows a face thumbnail.
 - Card palette expanded in `cardTheme.ts` (frame metals, brass, stat colors, allegiance colors); type accents retuned.
 
 #### Added

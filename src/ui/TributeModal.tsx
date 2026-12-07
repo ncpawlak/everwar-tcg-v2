@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { boardMaterials, setPermissions, tributeSetKind } from '../board/slotRules';
-import { RARITY_COLOR, TYPE_ACCENT } from '../cards/cardTheme';
+import { FONT_STACK, FRAME, TYPE_ACCENT } from '../cards/cardTheme';
 import type { SlotId } from '../state/types';
+import { CardFaceTile, CardThumb, EmptyNote, HeaderReadout, TacButton, TacticalPanel, TileGrid } from './tacticalUi';
 
 /**
  * Level-3+ set-material picker (Replen Set / Commit Set). Opens when
@@ -88,291 +89,192 @@ export function TributeModal() {
   });
 
   return (
-    <div data-ui-overlay style={BACKDROP_STYLE} onClick={() => cancelTributeSummon()}>
-      <div style={PANEL_STYLE} onClick={(e) => e.stopPropagation()}>
-        <div style={HEADER_STYLE}>
-          <span style={{ fontWeight: 700, letterSpacing: 0.4 }}>
-            {setMethod} <span style={{ color: '#8b95a3', fontWeight: 500 }}>—</span>{' '}
-            <span style={{ color: TYPE_ACCENT.A }}>{card.name}</span>
-            <span style={{ color: '#8b95a3', fontWeight: 500 }}> · Lv {need}</span>
-          </span>
-          <span style={{ ...COUNTER_STYLE, color: ready ? '#ffd75e' : '#c9d2dc' }}>
+    <TacticalPanel
+      kicker={card.commander ? 'Commit Set · Commander' : 'Replen Set'}
+      title={
+        <>
+          {card.name}
+          <span style={{ color: FRAME.inkMute }}> · Lv {need}</span>
+        </>
+      }
+      accent={card.commander ? FRAME.hazard : TYPE_ACCENT.A}
+      onBackdrop={() => cancelTributeSummon()}
+      right={
+        <>
+          <CardThumb card={card} height={46} />
+          <HeaderReadout lit={ready}>
             {sum}/{need}
-          </span>
-        </div>
-
-        <div style={SUBTITLE_STYLE}>
-          Select Hero materials whose levels sum to exactly {need}
-          {altRules.length > 0 ? `, or exactly ${altRules.join(' / ')}` : ''}. They are sent to
-          the {destination}.
-        </div>
-
-        {materials.length === 0 ? (
-          <div style={EMPTY_STYLE}>No Heroes on the board to use as materials.</div>
-        ) : (
-          <div style={GRID_SCROLL_STYLE}>
-            <div style={GRID_STYLE}>
-              {materials.map((m) => {
-                const mc = cardsById[m.cardId];
-                if (!mc) return null;
-                const on = selected.includes(m.slotId);
-                return (
-                  <button
-                    key={m.slotId}
-                    type="button"
-                    onClick={() => toggle(m.slotId)}
-                    style={{
-                      ...TILE_STYLE,
-                      border: `2px solid ${on ? '#ffcf3f' : RARITY_COLOR[mc.rarity]}`,
-                      boxShadow: on ? '0 0 12px rgba(255,207,63,0.55)' : 'none',
-                    }}
-                    title={`${mc.name} — Level ${m.level}`}
-                  >
-                    <div
-                      style={{
-                        ...TILE_HEADER_STYLE,
-                        background: `linear-gradient(180deg, ${TYPE_ACCENT.A}cc, ${TYPE_ACCENT.A}77)`,
-                      }}
-                    >
-                      <span style={{ fontWeight: 800 }}>A</span>
-                      <span style={TILE_LEVEL_STYLE}>Lv {m.level}</span>
-                    </div>
-                    <div style={TILE_NAME_STYLE}>{mc.name}</div>
-                    <div style={TILE_FOOT_STYLE}>
-                      <span style={{ color: '#e07a5f' }}>{mc.dmg}</span>
-                      <span style={{ color: '#6aa9e0' }}>{mc.acc}</span>
-                    </div>
-                    {on && <div style={CHECK_STYLE}>✓</div>}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {keepable.length > 0 && (
-          <div style={KEEP_STYLE}>
-            <div style={{ fontSize: 12.5, color: '#8b95a3', marginBottom: 8 }}>
-              Keep 1 Equipment from the materials (optional) — it moves to {card.name}.
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {keepable.map(({ slot, card: eq }) => {
-                const on = keepSlot === slot;
-                return (
-                  <button
-                    key={slot}
-                    type="button"
-                    onClick={() => setKeepSlot(on ? null : slot)}
-                    style={{
-                      ...KEEP_CHIP_STYLE,
-                      border: `2px solid ${on ? '#ffcf3f' : TYPE_ACCENT.C}`,
-                      boxShadow: on ? '0 0 10px rgba(255,207,63,0.5)' : 'none',
-                    }}
-                    title={eq.name}
-                  >
-                    <span style={{ color: TYPE_ACCENT.C, fontWeight: 800 }}>C</span> {eq.name}
-                    {eq.subType ? <span style={{ color: '#8b95a3' }}> · {eq.subType}</span> : null}
-                    {on && <span style={{ color: '#ffcf3f', fontWeight: 900 }}> ✓ Keep</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        <div style={FOOTER_STYLE}>
-          <button type="button" onClick={() => cancelTributeSummon()} style={CANCEL_STYLE}>
+          </HeaderReadout>
+        </>
+      }
+      subtitle={
+        <>
+          Select Hero materials whose levels sum to exactly <b style={{ color: FRAME.ink }}>{need}</b>
+          {altRules.length > 0 ? `, or exactly ${altRules.join(' / ')}` : ''}. They are sent to the{' '}
+          {destination}.
+        </>
+      }
+      footer={
+        <>
+          <TacButton variant="ghost" onClick={() => cancelTributeSummon()}>
             Cancel
-          </button>
-          <button
-            type="button"
-            disabled={!ready}
-            onClick={() => ready && confirmTributeSummon(selected, keepSlot)}
-            style={{
-              ...CONFIRM_STYLE,
-              opacity: ready ? 1 : 0.4,
-              cursor: ready ? 'pointer' : 'not-allowed',
-            }}
-          >
+          </TacButton>
+          <TacButton disabled={!ready} onClick={() => ready && confirmTributeSummon(selected, keepSlot)}>
             {setMethod}
-          </button>
+          </TacButton>
+        </>
+      }
+    >
+      <LevelMeter sum={sum} need={need} />
+
+      {materials.length === 0 ? (
+        <EmptyNote>No Heroes on the board to use as materials.</EmptyNote>
+      ) : (
+        <TileGrid columns={4}>
+          {materials.map((m) => {
+            const mc = cardsById[m.cardId];
+            if (!mc) return null;
+            return (
+              <CardFaceTile
+                key={m.slotId}
+                card={mc}
+                selected={selected.includes(m.slotId)}
+                onClick={() => toggle(m.slotId)}
+                title={`${mc.name} — Level ${m.level}`}
+              >
+                <span style={LEVEL_TAG_STYLE}>LV {m.level}</span>
+              </CardFaceTile>
+            );
+          })}
+        </TileGrid>
+      )}
+
+      {keepable.length > 0 && (
+        <div style={KEEP_STYLE}>
+          <div style={KEEP_LABEL_STYLE}>
+            Keep 1 Equipment (optional) — it moves to {card.name}
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {keepable.map(({ slot, card: eq }) => {
+              const on = keepSlot === slot;
+              return (
+                <button
+                  key={slot}
+                  type="button"
+                  className="ew-btn"
+                  onClick={() => setKeepSlot(on ? null : slot)}
+                  style={{
+                    ...KEEP_CHIP_STYLE,
+                    borderColor: on ? FRAME.brassHi : FRAME.metalHi,
+                    boxShadow: on ? `0 0 10px ${FRAME.brass}99` : 'none',
+                  }}
+                  title={eq.name}
+                >
+                  <CardThumb card={eq} height={34} />
+                  <span style={{ textAlign: 'left' }}>
+                    <span style={{ display: 'block', fontWeight: 700 }}>{eq.name}</span>
+                    {eq.subType ? <span style={{ color: FRAME.inkMute, fontSize: 11 }}>{eq.subType}</span> : null}
+                  </span>
+                  {on && <span style={{ color: FRAME.brassHi, fontWeight: 800 }}>✓ KEEP</span>}
+                </button>
+              );
+            })}
+          </div>
         </div>
+      )}
+    </TacticalPanel>
+  );
+}
+
+/** Segmented level gauge: one cell per needed level, lit as materials are picked. */
+function LevelMeter({ sum, need }: { sum: number; need: number }) {
+  const cells = Math.max(need, sum);
+  const over = sum > need;
+  return (
+    <div style={METER_WRAP_STYLE}>
+      <span style={METER_LABEL_STYLE}>Level</span>
+      <div style={{ display: 'flex', gap: 4, flex: 1 }}>
+        {Array.from({ length: cells }, (_, i) => {
+          const lit = i < sum;
+          const color = over ? '#e0533d' : sum === need ? FRAME.brassHi : TYPE_ACCENT.A;
+          return (
+            <span
+              key={i}
+              style={{
+                ...METER_CELL_STYLE,
+                background: lit ? color : FRAME.metalLo,
+                boxShadow: lit ? `0 0 6px ${color}aa` : 'none',
+                outline: i === need - 1 ? `1px solid ${FRAME.brass}` : 'none',
+              }}
+            />
+          );
+        })}
       </div>
     </div>
   );
 }
 
-const BACKDROP_STYLE: CSSProperties = {
+const LEVEL_TAG_STYLE: CSSProperties = {
   position: 'absolute',
-  inset: 0,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  background: 'rgba(4,6,10,0.55)',
-  zIndex: 25,
-};
-
-const PANEL_STYLE: CSSProperties = {
-  width: 560,
-  maxWidth: '92vw',
-  background: 'linear-gradient(180deg, #1a2029 0%, #12161d 100%)',
-  border: '1px solid #4a3d18',
-  borderRadius: 14,
-  boxShadow: '0 18px 60px rgba(0,0,0,0.6)',
-  color: '#e8eaed',
-  fontFamily: 'system-ui, -apple-system, Segoe UI, sans-serif',
-  userSelect: 'none',
-  overflow: 'hidden',
-};
-
-const HEADER_STYLE: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: '12px 16px',
-  borderBottom: '1px solid #2a333f',
-  fontSize: 15,
-};
-
-const COUNTER_STYLE: CSSProperties = {
-  fontVariantNumeric: 'tabular-nums',
-  fontWeight: 800,
-  fontSize: 18,
-  letterSpacing: 0.5,
-};
-
-const SUBTITLE_STYLE: CSSProperties = {
-  padding: '8px 16px 0',
-  fontSize: 12.5,
-  color: '#8b95a3',
-};
-
-const EMPTY_STYLE: CSSProperties = {
-  padding: '40px 16px',
-  textAlign: 'center',
-  color: '#7c8594',
-  fontSize: 14,
-};
-
-const GRID_SCROLL_STYLE: CSSProperties = {
-  maxHeight: 300,
-  overflowY: 'auto',
-  padding: 14,
-};
-
-const GRID_STYLE: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(4, 1fr)',
-  gap: 12,
-};
-
-const TILE_STYLE: CSSProperties = {
-  position: 'relative',
-  display: 'flex',
-  flexDirection: 'column',
-  borderRadius: 8,
-  overflow: 'hidden',
-  background: '#0e1218',
-  aspectRatio: '5 / 7',
-  padding: 0,
-  margin: 0,
-  cursor: 'pointer',
-  color: 'inherit',
-  font: 'inherit',
-  textAlign: 'left',
-};
-
-const TILE_HEADER_STYLE: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: '3px 6px',
-  fontSize: 13,
-  color: '#f5e6c8',
-};
-
-const TILE_LEVEL_STYLE: CSSProperties = {
-  padding: '1px 6px',
-  fontSize: 11,
-  fontWeight: 800,
-  borderRadius: 8,
-  background: 'rgba(0,0,0,0.4)',
-  color: '#ffdf87',
-};
-
-const TILE_NAME_STYLE: CSSProperties = {
-  flex: 1,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  textAlign: 'center',
-  padding: '4px 4px',
-  fontSize: 10.5,
-  lineHeight: 1.15,
-  color: '#dfe4ea',
-};
-
-const TILE_FOOT_STYLE: CSSProperties = {
-  display: 'flex',
-  justifyContent: 'space-between',
-  padding: '3px 6px',
+  left: '50%',
+  bottom: -15,
+  transform: 'translateX(-50%)',
+  padding: '2px 9px',
+  fontFamily: FONT_STACK,
   fontSize: 11,
   fontWeight: 700,
-  borderTop: '1px solid #1e2530',
+  letterSpacing: 1,
+  color: FRAME.brassHi,
+  background: FRAME.metalLo,
+  border: `1px solid ${FRAME.brass}`,
+  pointerEvents: 'none',
 };
 
-const CHECK_STYLE: CSSProperties = {
-  position: 'absolute',
-  top: 4,
-  right: 4,
-  width: 20,
-  height: 20,
-  lineHeight: '20px',
-  textAlign: 'center',
-  borderRadius: '50%',
-  background: '#ffcf3f',
-  color: '#1a1206',
-  fontWeight: 900,
-  fontSize: 13,
+const METER_WRAP_STYLE: CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
+  padding: '10px 22px 0',
+};
+
+const METER_LABEL_STYLE: CSSProperties = {
+  fontSize: 10.5,
+  letterSpacing: 2,
+  textTransform: 'uppercase',
+  color: FRAME.inkMute,
+};
+
+const METER_CELL_STYLE: CSSProperties = {
+  flex: 1,
+  height: 8,
+  transform: 'skewX(-20deg)',
+  border: `1px solid ${FRAME.metalHi}`,
 };
 
 const KEEP_STYLE: CSSProperties = {
-  padding: '0 16px 12px',
+  margin: '0 20px 14px',
+  padding: '10px 12px',
+  border: `1px solid ${FRAME.metalHi}66`,
+  background: `${FRAME.metalLo}aa`,
+};
+
+const KEEP_LABEL_STYLE: CSSProperties = {
+  fontSize: 11,
+  letterSpacing: 1.5,
+  textTransform: 'uppercase',
+  color: FRAME.inkDim,
+  marginBottom: 8,
 };
 
 const KEEP_CHIP_STYLE: CSSProperties = {
-  padding: '6px 10px',
-  borderRadius: 8,
-  background: '#0e1218',
-  color: '#dfe4ea',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 8,
+  padding: '4px 10px 4px 4px',
+  background: FRAME.plate,
+  color: FRAME.ink,
+  border: '1px solid',
+  fontFamily: FONT_STACK,
   fontSize: 12,
   cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
-const FOOTER_STYLE: CSSProperties = {
-  display: 'flex',
-  justifyContent: 'flex-end',
-  gap: 10,
-  padding: '12px 16px',
-  borderTop: '1px solid #2a333f',
-};
-
-const CANCEL_STYLE: CSSProperties = {
-  padding: '8px 16px',
-  color: '#c9d2dc',
-  background: 'transparent',
-  border: '1px solid #3a4552',
-  borderRadius: 8,
-  cursor: 'pointer',
-  fontWeight: 600,
-};
-
-const CONFIRM_STYLE: CSSProperties = {
-  padding: '8px 18px',
-  color: '#1a1206',
-  background: 'linear-gradient(180deg, #ffe08a, #e6b53f)',
-  border: '1px solid #b98f2a',
-  borderRadius: 8,
-  fontWeight: 800,
 };
