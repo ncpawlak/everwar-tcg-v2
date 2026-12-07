@@ -2,7 +2,8 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Card, CardId, CardType, DeckId, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createDeckState, createInitialState, OPENING_HAND_SIZE, otherDeck, PLAYABLE_DECKS } from './cardData';
-import { cheapestHandCard, equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
+import { equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
+import { cheapestHandCard } from '../ai/chainAI';
 import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind, setThisTurn, equipStandsAlone } from '../board/slotRules';
 import { shuffleArray } from './shuffle';
 import {
@@ -1428,7 +1429,7 @@ export function createGameStore(
         if (!cpuSpellWorthIt(s, 'opponent', ir, cardId, d)) return null;
         let costPick: CardId | null = null;
         if (ir.cost) {
-          costPick = cheapestHandCard(s, cardId, (c) => !ir.cost!.heroOnly || c.type === 'A');
+          costPick = cheapestHandCard(s, cardId, ir.cost.to, (c) => !ir.cost!.heroOnly || c.type === 'A');
           if (!costPick) return null;
         }
         const pay: OppFx[] = costPick

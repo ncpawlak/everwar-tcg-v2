@@ -7,6 +7,7 @@
 import type { CardId, Difficulty, GameState, OppSlotId, SlotId } from '../state/types';
 import { tutorPicks, type SpellIR, type SpellStep } from '../abilities/spells';
 import { cardValue, equipValue, heroValue } from '../ai/opponentAI';
+import { byFodder, sendCost } from '../ai/chainAI';
 import { heroCanAttack } from '../state/combatStats';
 import { cardsOf, equipAt, heroesOf, otherSide, pileOf, slotOfHero, type Side } from './sideView';
 import {
@@ -49,9 +50,16 @@ function bestSendOwnHero(s: GameState, side: Side, ir: SpellIR | undefined, opti
     return !!sel && tutorPicks(pileOf(s, side, 'deck'), cards, sel, 1).length > 0;
   };
   const inHand = new Set(pileOf(s, side, 'hand'));
-  const rank = (id: CardId) => (hits(id) ? 0 : 2) + (inHand.has(id) ? 0 : 1);
-  return [...options].sort((a, b) => rank(a) - rank(b) || heroValue(cards[a]) - heroValue(cards[b]))[0];
+  const to = ir?.steps.find((st): st is Extract<SpellStep, { kind: 'sendOwnHero' }> => st.kind === 'sendOwnHero')?.to ?? 'graveyard';
+  const cost = (id: CardId) => sendCost(s, side, id, { from: inHand.has(id) ? 'hand' : 'field', to });
+  // A chaining Hero (net cost <= 0) is the best fodder wherever it sits.
+  const rank = (id: CardId) => (hits(id) ? 0 : 2) + (inHand.has(id) || cost(id) <= 0 ? 0 : 1);
+  return [...options].sort((a, b) => rank(a) - rank(b) || cost(a) - cost(b))[0];
 }
+
+/** The step that sends a card from the Hand, if the spell has one. */
+const sendStep = (ir: SpellIR | undefined) =>
+  ir?.steps.find((st): st is Extract<SpellStep, { kind: 'sendFromHand' }> => st.kind === 'sendFromHand');
 
 /** The CPU's pick for an open spell choice. */
 export function cpuSpellPick(
@@ -86,7 +94,7 @@ export function cpuSpellPick(
     case 'sendOwnHero':
       return bestSendOwnHero(s, side, ir, options);
     case 'sendFromHand':
-      return argBest(options, (id) => -heroValue(own[id]));
+      return byFodder(s, side, options, { from: 'hand', to: sendStep(ir)?.to ?? 'graveyard' })[0];
     case 'allyBuff':
       return pick((id) => (readyToAttack(s, side, id) ? 1000 : 0) + heroValue(own[id]));
   }
@@ -121,10 +129,11 @@ export function cpuSpellWorthIt(s: GameState, side: Side, ir: SpellIR, spellId: 
       if (!teamBuffTargets(s, side, step).some((id) => readyToAttack(s, side, id))) return false;
     } else if (step.kind === 'recoverSentLastTurn') {
       const back = recoverOptions(s, side, step.select);
-      const send = ir.steps.find((st): st is Extract<SpellStep, { kind: 'sendFromHand' }> => st.kind === 'sendFromHand');
+      const send = sendStep(ir);
       const fodder = send ? handOptions(s, side, send.select, spellId) : [];
       if (back.length && fodder.length) {
-        const gain = Math.max(...back.map((id) => heroValue(cards[id]))) - Math.min(...fodder.map((id) => heroValue(cards[id])));
+        const paid = Math.min(...fodder.map((id) => sendCost(s, side, id, { from: 'hand', to: send!.to })));
+        const gain = Math.max(...back.map((id) => heroValue(cards[id]))) - paid;
         if (gain <= 0) return false;
       }
     }

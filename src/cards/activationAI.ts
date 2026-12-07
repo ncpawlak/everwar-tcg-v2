@@ -8,6 +8,7 @@ import type { CardId, Difficulty, GameState, OppSlotId, SlotId } from '../state/
 import type { AbilityIR } from '../abilities/abilityIR';
 import { parseAbilities } from '../abilities/parseAbility';
 import { cardValue, heroValue } from '../ai/opponentAI';
+import { byFodder, costMove, sendCost } from '../ai/chainAI';
 import { effectiveStats, heroBars, heroCanAttack, opponentEffectiveStats } from '../state/combatStats';
 import { activationUsable, costOptions, costPick, maxTargets, targetOptions } from './activationEngine';
 import { cardsOf, heroesOf, otherSide, pileOf, slotOfHero, type Side } from './sideView';
@@ -39,11 +40,14 @@ function planOne(s: GameState, side: Side, sourceId: CardId, ir: AbilityIR, d: D
   const cards = cardsOf(s, side);
   const hard = d === 'hard';
   const hand = pileOf(s, side, 'hand');
-  const byValue = (ids: CardId[]) => [...ids].sort((a, b) => cardValue(cards[a]) - cardValue(cards[b]));
+  // Costs rank by chain-aware net cost: a card that pays off when sent is spent first.
+  const move = costMove(ir.cost);
+  const costOf = (id: CardId) => (move ? sendCost(s, side, id, move) : cardValue(cards[id]));
+  const byValue = (ids: CardId[]) => (move ? byFodder(s, side, ids, move) : [...ids].sort((a, b) => costOf(a) - costOf(b)));
   const weakAlly = (ids: CardId[]) =>
     ids
-      .filter((id) => !canAttack(s, side, id) || (cards[id]?.level ?? 1) <= 1)
-      .sort((a, b) => heroValue(cards[a]) - heroValue(cards[b]))[0];
+      .filter((id) => !canAttack(s, side, id) || (cards[id]?.level ?? 1) <= 1 || costOf(id) <= 0)
+      .sort((a, b) => costOf(a) - costOf(b))[0];
 
   // Cost picks.
   const pick = costPick(ir);
@@ -63,7 +67,9 @@ function planOne(s: GameState, side: Side, sourceId: CardId, ir: AbilityIR, d: D
     }
   }
   const handCost = pick?.zone === 'hand';
-  const handOk = !handCost || hard || hand.length >= 3;
+  // A cost that chains into a payoff is free, so even a short Hand can pay it.
+  const chained = costIds.length > 0 && costIds.every((id) => costOf(id) <= 0);
+  const handOk = !handCost || hard || hand.length >= 3 || chained;
   const targets = targetOptions(s, side, sourceId, ir);
   const plan = (targetIds: CardId[] = []): ActivationPlan => ({ sourceId, ir, costIds, targetIds });
   const self = hpOf(s, side, sourceId);
@@ -87,7 +93,7 @@ function planOne(s: GameState, side: Side, sourceId: CardId, ir: AbilityIR, d: D
     }
     case 'recoverFromGraveyard': {
       const best = targets.filter((id) => !costIds.includes(id)).sort((a, b) => cardValue(cards[b]) - cardValue(cards[a]))[0];
-      const paid = costIds.reduce((n, id) => n + cardValue(cards[id]), 0);
+      const paid = costIds.reduce((n, id) => n + costOf(id), 0);
       return best && handOk && cardValue(cards[best]) > paid + 20 ? plan([best]) : null;
     }
     case 'enemyStatDebuff': {

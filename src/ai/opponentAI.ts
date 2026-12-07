@@ -131,18 +131,6 @@ export function planEquip(s: GameState, difficulty: Difficulty): EquipPlan | nul
   return { cardId: best[0], slot: toSlot(target) };
 }
 
-/** Lowest-value card the CPU can spare from its hand (for hand costs). */
-export function cheapestHandCard(
-  s: GameState,
-  exclude: CardId,
-  filter: (c: Card) => boolean = () => true,
-): CardId | null {
-  const pool = s.opponentHand.filter((id) => id !== exclude && !!s.opponentCards[id] && filter(s.opponentCards[id]));
-  if (pool.length === 0) return null;
-  const val = (id: CardId) => cardValue(s.opponentCards[id]);
-  return pool.reduce((a, b) => (val(b) < val(a) ? b : a));
-}
-
 /** Any card's rough worth (Heroes by stats, Equipment by bonuses, Abilities flat). */
 export function cardValue(c: Card | undefined): number {
   if (!c) return 0;
