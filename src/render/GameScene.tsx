@@ -33,17 +33,23 @@ export function GameScene() {
   return (
     <>
       <ThreeBridge />
-      <ambientLight intensity={0.5} />
+      <hemisphereLight args={['#c8dcff', '#2a2014', 0.7]} />
+      <ambientLight intensity={0.25} />
+      {/* Warm key light (casts the card shadows). */}
       <directionalLight
         position={[3.5, 8, 5]}
-        intensity={1.15}
+        intensity={1.35}
+        color="#fff1de"
         castShadow
         shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-8}
         shadow-camera-right={8}
         shadow-camera-top={8}
         shadow-camera-bottom={-8}
+        shadow-bias={-0.0004}
       />
+      {/* Cool rim from the far side so card edges and metal frames catch light. */}
+      <directionalLight position={[-4, 5, -7]} intensity={0.55} color="#7fb4ff" />
       <BoardView />
       <FieldTurnHighlight />
       <AttackReadyFrames />

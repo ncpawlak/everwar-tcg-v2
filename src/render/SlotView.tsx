@@ -1,7 +1,8 @@
 import { useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import type { MeshBasicMaterial } from 'three';
-import { Edges, Text } from '@react-three/drei';
+import { Edges } from '@react-three/drei';
+import { SlotPad } from './SlotPad';
 import {
   BOARD_CARD_HEIGHT,
   BOARD_CARD_WIDTH,
@@ -69,25 +70,7 @@ export function SlotView() {
         const highlight = dragHighlight || attackHighlight || summonHighlight;
         return (
           <group key={slotId} position={[x, y - 0.009, z]}>
-            <mesh rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[BOARD_CARD_WIDTH * 1.12, BOARD_CARD_HEIGHT * 1.12]} />
-              <meshStandardMaterial
-                color={highlight ? '#5a4a12' : '#0e211d'}
-                transparent
-                opacity={highlight ? 0.55 : 0.28}
-              />
-              <Edges scale={1} threshold={15} color={highlight ? '#ffcf3f' : '#3a5148'} />
-            </mesh>
-            <Text
-              position={[0, 0.002, 0]}
-              rotation={[-Math.PI / 2, 0, 0]}
-              fontSize={0.16}
-              color={highlight ? '#ffe38a' : '#5f7a70'}
-              anchorX="center"
-              anchorY="middle"
-            >
-              {slotTypeLabel(slotId)}
-            </Text>
+            <SlotPad label={slotTypeLabel(slotId)} variant={highlight ? 'highlight' : 'player'} />
           </group>
         );
       })}
@@ -98,21 +81,7 @@ export function SlotView() {
         return (
           <group key={label} position={[x, BOARD_Y - 0.009, z]}>
             {active && <AmberPileFrame />}
-            <mesh rotation={[-Math.PI / 2, 0, 0]}>
-              <planeGeometry args={[BOARD_CARD_WIDTH * 1.12, BOARD_CARD_HEIGHT * 1.12]} />
-              <meshStandardMaterial color="#101a20" transparent opacity={0.3} />
-              <Edges scale={1} threshold={15} color="#3a5148" />
-            </mesh>
-            <Text
-              position={[0, 0.002, 0]}
-              rotation={[-Math.PI / 2, 0, 0]}
-              fontSize={0.12}
-              color="#5f7a70"
-              anchorX="center"
-              anchorY="middle"
-            >
-              {label}
-            </Text>
+            <SlotPad label={label} variant="player" />
           </group>
         );
       })}

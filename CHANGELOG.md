@@ -20,6 +20,24 @@
 
 ## [Unreleased]
 
+## [0.9.0] — Card graphics & format refresh
+
+### Everwar — Military sci-fi visual pass ✅
+
+> Presentation-only overhaul; no gameplay, state or input changes.
+
+#### Changed
+- **Card faces** are now a single painted canvas texture per card definition (cached) instead of ~15 text meshes: gunmetal chamfered frame with rarity trim, name banner with brass hex cost gem, emblem art window (NATO-style Hero unit symbols by role/allegiance, Ability timing icons, Equipment subtype icons, level chevrons, Commander hazard band, Unique tag, live Armor Bar cells), type line, rules box with ability titles, and footer stat badges (HP/DMG/ACC/ARM, Equipment `+N` bonuses, Ability timing plate). Fixes the overlapping footer stats.
+- **Card backs**: shared painted navy hex-armor back with brass border and EVERWAR sigil (deck, opponent hand/deck). Face-down player deck now reads upright.
+- **Board**: tactical hex playmat texture (faction-tinted halves, hazard centre line) and painted slot deployment pads (player teal / opponent red / gold highlight) replacing outlined planes + floating letters.
+- **Lighting**: hemisphere fill, warm key and cool rim light.
+- **Inspection panel** header shows the same painted card face.
+- Card palette expanded in `cardTheme.ts` (frame metals, brass, stat colors, allegiance colors); type accents retuned.
+
+#### Added
+- `src/cards/cardLayout.ts` (+ tests): pure face layout regions, stat badges, type line, rules blocks, word wrap/clamp, texture cache key.
+- `src/cards/canvasKit.ts`, `cardFaceTexture.ts`, `cardBackTexture.ts`, `src/render/boardTextures.ts`, `SlotPad.tsx`. All fall back to plain materials when no 2D canvas exists (jsdom).
+
 ## [0.8.0] — 2026-08-23
 
 ### Everwar — Phase 7: Two-Sided Turn, Bidirectional Combat & Opponent AI ✅
