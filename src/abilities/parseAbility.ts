@@ -488,7 +488,7 @@ const ON_SET_RULE: ParseRule = {
 /**
  * "When this Hero is used as material to Replen Set a "Jackal" Hero, you can send
  *  this Hero to the GY, then send the top card of your opponent's Deck to
- *  Replen." (Shadow Hack). Parsed only for now.
+ *  Replen." (Shadow Hack).
  */
 const USED_AS_MATERIAL_RULE = regexRule(
   new RegExp(

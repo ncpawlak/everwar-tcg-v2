@@ -143,7 +143,7 @@ export interface OpponentDeckTopToReplenEffect {
   count: number;
 }
 
-/** "this Hero's Armor Bars cannot be reduced" (Shell Up). Parsed only. */
+/** "this Hero's Armor Bars cannot be reduced" (Shell Up). */
 export interface ArmorBarsLockEffect {
   kind: 'armorBarsLock';
 }
@@ -157,7 +157,7 @@ export interface MarkEnemyEffect {
 }
 
 /** "select up to N enemy Heroes; those Heroes have -M STAT" (Heavy
- *  Suppression). Parsed only. */
+ *  Suppression). */
 export interface EnemyStatDebuffEffect {
   kind: 'enemyStatDebuff';
   stat: AuraStat;
