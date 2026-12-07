@@ -61,11 +61,11 @@ describe('P8 activated-ability views', () => {
     expect(view.activatable).toBe(false);
   });
 
-  it('parsed-but-unenforced activated effects stay locked so no cost is wasted', () => {
-    expect(isEnforcedActivated(parseAbility(SHELL_UP))).toBe(false);
+  it('Shell Up is enforced and activatable with a card to discard', () => {
+    expect(isEnforcedActivated(parseAbility(SHELL_UP))).toBe(true);
     const view = activatedAbilityViews(hero([SHELL_UP]), READY)[0];
     expect(view.isActivated).toBe(true);
-    expect(view.activatable).toBe(false);
+    expect(view.activatable).toBe(true);
   });
 });
 

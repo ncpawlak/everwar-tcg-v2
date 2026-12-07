@@ -2,7 +2,7 @@ import { Line } from '@react-three/drei';
 import { useMemo } from 'react';
 import { Quaternion, Vector3 } from 'three';
 import { useGameStore } from '../state/useGameStore';
-import { SLOT_POSITIONS, OPP_SLOT_POSITIONS, BOARD_Y } from '../board/boardConfig';
+import { SLOT_POSITIONS, OPP_SLOT_POSITIONS, OPP_FULL_SLOT_POSITIONS, BOARD_Y } from '../board/boardConfig';
 import type { OppSlotId, SlotId, Vec3 } from '../state/types';
 
 /**
@@ -22,6 +22,7 @@ const HEAD_INSET = 0.3;
 
 export function TargetingArrows() {
   const attackTargets = useGameStore((s) => s.attackTargets);
+  const weaponStrikes = useGameStore((s) => s.weaponStrikes);
   const oppAttackTargets = useGameStore((s) => s.oppAttackTargets);
   const targeting = useGameStore((s) => s.targeting);
   const aimPoint = useGameStore((s) => s.aimPoint);
@@ -34,7 +35,10 @@ export function TargetingArrows() {
     <>
       {entries.map(([src, tgt]) => {
         const [sx, , sz] = SLOT_POSITIONS[src];
-        const [tx, , tz] = OPP_SLOT_POSITIONS[tgt];
+        // Disruptive Precision arrows point at the column's Weapon (C zone).
+        const [tx, , tz] = weaponStrikes[src]
+          ? OPP_FULL_SLOT_POSITIONS[`C${tgt[1]}` as SlotId]
+          : OPP_SLOT_POSITIONS[tgt];
         return <Arrow key={src} from={[sx, ARROW_Y, sz]} to={[tx, ARROW_Y, tz]} />;
       })}
       {/* Opponent's attacks: crimson arrows from its Vanguard to your cards. */}

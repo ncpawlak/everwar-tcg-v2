@@ -12,7 +12,8 @@ import { handCardPoses, deckCardPose, graveyardCardPose, replenCardPose, opponen
 import { boardCardAt, slotAtPoint, oppSlotAtPoint, oppCardAtPoint } from './hitTest';
 import { resolveLinkedTarget, resolveAttackerSlot, requiresTribute } from '../board/slotRules';
 import { slotType } from '../state/types';
-import type { CardId, OppSlotId, PileSource, SlotId } from '../state/types';
+import type { CardId, OppCSlotId, OppSlotId, PileSource, SlotId } from '../state/types';
+import { canStrikeWeapon } from '../state/gameStore';
 
 /**
  * DOM-driven pointer input. Attaches window pointer listeners and drives the
@@ -239,7 +240,11 @@ export function PointerControls() {
           if (s.phase === 'battle') {
             if (press.kind === 'opp' && press.oppSlot) {
               if (s.targeting) {
-                s.assignTarget(press.oppSlot);
+                // Disruptive Precision: clicking the column's Weapon strikes it.
+                const ocId = s.opponentCBoard[`OC${press.oppSlot[1]}` as OppCSlotId];
+                const weapon =
+                  !!ocId && press.oppCardId === ocId && canStrikeWeapon(s, s.targeting, press.oppSlot);
+                s.assignTarget(press.oppSlot, weapon);
                 press = null;
                 return;
               }

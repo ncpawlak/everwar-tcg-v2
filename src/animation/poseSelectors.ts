@@ -145,7 +145,10 @@ export function selectOpponentCardVisual(
   // Summon reveal: a just-summoned opponent card is showcased big & centered
   // facing the camera (its face-down hand back "flips up") before it springs to
   // its slot — mirror of the player's summon showcase.
-  if (state.oppSummon && state.oppSummon.cardId === cardId) {
+  if (
+    (state.oppSummon && state.oppSummon.cardId === cardId) ||
+    (state.abilityShowcase && state.abilityShowcase.cardId === cardId)
+  ) {
     return {
       pose: summonShowcasePose(),
       zone: 'summon',

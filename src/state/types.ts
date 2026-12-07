@@ -402,6 +402,31 @@ export interface GameState {
   /** Player Hero enemy attacks must target during the opponent's next turn, if
    *  able (Iron Wall), or null. */
   forcedTarget: CardId | null;
+  /** Attacks each Hero has declared this turn (round model: Heroes with
+   *  attacks left get another Battle round after Resolution). */
+  attacksMade: Record<CardId, number>;
+  /** Extra attacks granted this turn (Pink Mist, By Any Means, Moonrise…). */
+  bonusAttacks: Record<CardId, number>;
+  /** Turn number during which a Hero cannot be targeted for attacks. */
+  untargetableTurn: Record<CardId, number>;
+  /** Turn number during which a Hero cannot attack (Make An Example). */
+  attackLockTurn: Record<CardId, number>;
+  /** Turn number during which a Hero's Armor Bars can't be reduced (Shell Up). */
+  armorLockTurn: Record<CardId, number>;
+  /** CPU Hero the player must target during `turn`, if able (Armored Aggro). */
+  oppForcedTarget: { cardId: CardId; turn: number } | null;
+  /** Player attackers striking the target column's Weapon (Disruptive Precision). */
+  weaponStrikes: Partial<Record<SlotId, true>>;
+  /** CPU-turn stat buffs on CPU Heroes; cleared at the CPU's End. */
+  oppTurnStatBuffs: Record<CardId, Partial<Record<StatKey, number>>>;
+  /** Ability (B) cards the player played this turn (Disconnected Comms). */
+  abilityCardsPlayed: number;
+  /** Equipment whose one-time return-to-Hand already fired (Wingman). */
+  wingmanUsed: Record<CardId, true>;
+  /** CPU Heroes eliminated/destroyed during the current player turn (Scavenge). */
+  enemyDownThisTurn: number;
+  /** CPU Heroes whose next attack is pinned to a player Hero this turn (Moonrise). */
+  oppPinnedTargets: Record<CardId, CardId>;
   /** A B-card spell paused on a pick (reveal / equip target), or null. */
   spellChoice: SpellChoice | null;
   /** Player Heroes destroyed/eliminated on the field, with the turn it happened

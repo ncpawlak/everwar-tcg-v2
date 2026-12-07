@@ -140,6 +140,45 @@ describe('CPU turn by difficulty', () => {
     expect(Object.values(easy.getState().opponentBoard).filter(Boolean).length).toBe(1);
   });
 
+  it('Supply Disruption: a Normal Set Field Hacker sends a player Hand card to Replen', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const hacker = oppFind(base, (c) => c.name === 'Field Hacker');
+    const handCard = base.deck[0];
+    const store = startCpuTurn({
+      difficulty: 'easy',
+      opponentHand: [hacker.id],
+      hand: [handCard],
+      deck: base.deck.slice(1),
+    });
+    vi.advanceTimersByTime(OPP_PHASE_STEP_MS + 2 * OPP_PLAY_STEP_MS + 2 * OPP_EFFECT_STEP_MS);
+    const s = store.getState();
+    expect(Object.values(s.opponentBoard)).toContain(hacker.id);
+    expect(s.hand).not.toContain(handCard);
+    expect(s.replen).toContain(handCard);
+  });
+
+  it('Normal uses Wasteland Deadeye: discard 1 for +30 ACC this turn', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const roma = oppFind(base, (c) => c.name === 'Roma, Jackal Sharpshooter');
+    const gun = oppFind(base, (c) => c.subType === 'Weapon');
+    const spare = Object.values(base.opponentCards)
+      .filter((c) => c.type === 'B' && c.id !== roma.id)
+      .slice(0, 3)
+      .map((c) => c.id);
+    const store = startCpuTurn({
+      difficulty: 'normal',
+      opponentHand: spare,
+      opponentBoard: { ...base.opponentBoard, O1: roma.id },
+      opponentCBoard: { ...base.opponentCBoard, OC1: gun.id },
+    });
+    vi.advanceTimersByTime(OPP_PHASE_STEP_MS + 4 * OPP_PLAY_STEP_MS + 3 * OPP_EFFECT_STEP_MS);
+    const s = store.getState();
+    expect(s.usedActivatedAbilities[roma.id]).toContain('Wasteland Deadeye');
+    expect(s.oppTurnStatBuffs[roma.id]?.acc).toBe(30);
+  });
+
   it('Normal tribute Sets a level-3 Hero, sending the materials to Replen', () => {
     vi.useFakeTimers();
     const base = createInitialState();

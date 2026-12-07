@@ -1,6 +1,7 @@
 import type { Card, CardId, GameState, OppCSlotId, OppSlotId, SlotId, StatKey } from './types';
 import { collectAuras, auraStatDelta, type SideField } from '../abilities/auras';
 import type { AuraStat } from '../abilities/abilityIR';
+import { RULE, maxAttacks } from '../abilities/cardRules';
 
 /**
  * Pure combat-stat math. An A card's shown stats are its base values plus
@@ -19,14 +20,19 @@ export const STAT_KEYS: readonly StatKey[] = ['hp', 'dmg', 'acc'];
 export function heroCanAttack(state: GameState, side: 'player' | 'opponent', slot: SlotId | OppSlotId): boolean {
   const id = side === 'player' ? state.board[slot as SlotId] : state.opponentBoard[slot as OppSlotId];
   if (!id) return false;
-  if (state.heroSetTurn?.[id] !== state.turn) return true;
-  if (state.setTurnAttack?.[id]) return true;
+  const card = side === 'player' ? state.cardsById[id] : state.opponentCards[id];
   const cId =
     side === 'player'
       ? state.board[`C${slot[slot.length - 1]}` as SlotId]
       : state.opponentCBoard[`OC${slot[slot.length - 1]}` as OppCSlotId];
   const equip = cId ? (side === 'player' ? state.cardsById[cId] : state.opponentCards[cId]) : undefined;
-  return equip?.subType === 'Weapon';
+  const armed = equip?.subType === 'Weapon';
+  if (RULE.weaponRequired(card) && !armed) return false;
+  if (state.attackLockTurn?.[id] === state.turn) return false;
+  if ((state.attacksMade?.[id] ?? 0) >= maxAttacks(state, side, slot)) return false;
+  if (state.heroSetTurn?.[id] !== state.turn) return true;
+  if (state.setTurnAttack?.[id]) return true;
+  return armed;
 }
 
 /** The C slot linked to an A slot in the same column (A3 -> C3). */
@@ -220,10 +226,14 @@ export function opponentEffectiveStats(state: GameState, oppSlot: OppSlotId): Ef
 
 
   const debuff = aId ? state.enemyStatDebuffs?.[aId] : undefined;
+  const turnBuff = aId ? state.oppTurnStatBuffs?.[aId] : undefined;
   const equip = slotEquipBonus(state, 'opponent', oppSlot);
   const line = (stat: StatKey): StatLine => {
     const delta =
-      (card ? opponentAuraDelta(state, card, stat) : 0) + (debuff?.[stat] ?? 0) + equip[stat];
+      (card ? opponentAuraDelta(state, card, stat) : 0) +
+      (debuff?.[stat] ?? 0) +
+      (turnBuff?.[stat] ?? 0) +
+      equip[stat];
     return { value: base[stat] + delta, delta };
   };
 

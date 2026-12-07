@@ -73,6 +73,7 @@ const ENFORCED_EFFECTS = new Set([
   'recoverFromGraveyard',
   'enemyStatDebuff',
   'forceTarget',
+  'armorBarsLock',
 ]);
 const ENFORCED_COSTS = new Set(['sendHandToReplen', 'discardHand', 'sendReplenToGraveyard', 'discardDeckTop']);
 

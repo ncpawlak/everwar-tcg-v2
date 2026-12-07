@@ -33,6 +33,7 @@ import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
+import { RULE, abilityCardBlocked, echoLeadPenalty, isTargetable, legalTargets, sideHeroes } from '../abilities/cardRules';
 import { matchesDeckSelector, parseSpell, spellCostOptions, tutorPicks, type DeckCardSelector, type SpellIR, type SpellStep } from '../abilities/spells';
 import { onSetAbilities, onSetNeedsChoice, onSetChoiceOptions, dominationVictims } from '../abilities/onSet';
 import type { SetKind } from '../abilities/abilityIR';
@@ -306,7 +307,8 @@ export interface GameActions {
    * Multiple sources may target the same opponent. No-op if nothing is aiming or
    * the opponent slot is empty.
    */
-  assignTarget: (oppSlot: OppSlotId) => void;
+  /** `weapon`: Disruptive Precision — strike the column's equipped Weapon. */
+  assignTarget: (oppSlot: OppSlotId, weapon?: boolean) => void;
   /** Cancel the in-progress aim without assigning a target (Battle phase). */
   cancelTargeting: () => void;
   /** Update the live board-plane point the aiming arrow follows (Battle phase,
@@ -371,6 +373,14 @@ export function createGameStore(
         });
       };
 
+      /** Disconnected Comms / Comm Jam: true (with a notice) when the CPU's
+       *  field forbids playing this Ability Card now. */
+      const abilityCardGated = (card: Card): boolean => {
+        const why = abilityCardBlocked(get(), card);
+        if (why) set({ notice: makeNotice(why) });
+        return !!why;
+      };
+
       /**
        * Commit a validated placement: move the card hand -> board, roll a C
        * card's boost, kick off the summon showcase, and resolve a B card's
@@ -386,6 +396,7 @@ export function createGameStore(
         const s = get();
         // A B card's on-play ability resolves once its showcase finishes.
         const ability = cardType === 'B' ? s.cardsById[cardId]?.ability : undefined;
+        if (cardType === 'B') set({ abilityCardsPlayed: s.abilityCardsPlayed + 1 });
         set({
           hand: s.hand.filter((id) => id !== cardId),
           board: { ...s.board, [slotId]: cardId },
@@ -443,6 +454,19 @@ export function createGameStore(
           }
           return sent.length ? { ...s, board, graveyard: [...s.graveyard, ...sent] } : s;
         });
+        // Scavenge The Dead (Ogre): draw 1 per enemy Hero eliminated/destroyed this turn, max 2.
+        {
+          const s = get();
+          const ogre = sideHeroes(s, 'player').find((h) => RULE.scavenge(h.card));
+          const n = Math.min(2, s.enemyDownThisTurn, s.deck.length);
+          if (ogre && n > 0) {
+            set({ notice: makeNotice(`Scavenge The Dead — draw ${n}`) });
+            set({ abilityShowcase: { cardId: ogre.id, abilityName: 'Scavenge The Dead' } });
+            scheduleShowcaseClear(ogre.id);
+            drawStaggered(n);
+          }
+          set({ enemyDownThisTurn: 0 });
+        }
         // "At the end of your turn, place 1 counter on this Hero."
         const reached: CardId[] = [];
         set((s) => {
@@ -572,7 +596,45 @@ export function createGameStore(
           const srcId = s.board[src] ?? undefined;
           const srcCard = srcId ? s.cardsById[srcId] : undefined;
           const eqId = s.board[linkedCSlot(src)];
-          const combat = combatHitAbilities(srcCard, eqId ? s.cardsById[eqId] : undefined);
+          const eqCard = eqId ? s.cardsById[eqId] : undefined;
+          const combat = combatHitAbilities(srcCard, eqCard);
+
+          // Disruptive Precision: the strike hits the column's Weapon instead.
+          if (s.weaponStrikes[src]) {
+            const oc = `OC${targetSlot[1]}` as OppCSlotId;
+            const wId = s.opponentCBoard[oc];
+            if (!wId || s.opponentCards[wId]?.subType !== 'Weapon') return {};
+            return {
+              opponentCBoard: { ...s.opponentCBoard, [oc]: null },
+              opponentGraveyard: [...s.opponentGraveyard, wId],
+              notice: makeNotice(`Disruptive Precision: ${s.opponentCards[wId]?.name} destroyed`),
+            };
+          }
+
+          // On-hit riders shared by every damage path below.
+          const extra: Partial<GameState> = {};
+          const onHit = (hpDamage: number, killed: boolean) => {
+            if (!srcId) return;
+            const nextTurn = s.turn + 1;
+            const untargetableTurn = { ...s.untargetableTurn };
+            if (RULE.hitStealth(eqCard)) untargetableTurn[srcId] = nextTurn;
+            if (hpDamage > 0 && RULE.whiteout(srcCard) && eqCard?.subType === 'Weapon' && eqCard.weaponClass === 'Precision') {
+              untargetableTurn[srcId] = nextTurn;
+            }
+            extra.untargetableTurn = untargetableTurn;
+            const used = s.usedActivatedAbilities[srcId] ?? [];
+            if (hpDamage > 0 && result.outcome === 'crit' && RULE.pinkMist(srcCard) && !used.includes('Pink Mist')) {
+              extra.bonusAttacks = { ...s.bonusAttacks, [srcId]: (s.bonusAttacks[srcId] ?? 0) + 1 };
+              extra.usedActivatedAbilities = { ...s.usedActivatedAbilities, [srcId]: [...used, 'Pink Mist'] };
+              extra.notice = makeNotice(`Pink Mist: ${srcCard?.name} can make 1 additional attack`);
+            }
+            if (killed && RULE.eliminateDiscard(eqCard) && s.opponentHand.length) {
+              const lost = s.opponentHand[Math.floor(Math.random() * s.opponentHand.length)];
+              extra.opponentHand = s.opponentHand.filter((id) => id !== lost);
+              extra.opponentGraveyard = [...s.opponentGraveyard, lost];
+              extra.notice = makeNotice(`${eqCard?.name}: opponent discards ${s.opponentCards[lost]?.name ?? 'a card'}`);
+            }
+          };
 
           // Bunker Busting Round (accepted): all bars break, no HP damage.
           if (bunkerBust && combat.breakAllArmorBars) {
@@ -595,7 +657,8 @@ export function createGameStore(
             currentHp[oppId] = 0;
             damagePopups[targetSlot] = (damagePopups[targetSlot] ?? 0) + cur;
             destroying.add(targetSlot);
-            return { currentHp, damagePopups, destroying: [...destroying] };
+            onHit(cur, true);
+            return { ...extra, currentHp, damagePopups, destroying: [...destroying] };
           }
 
           // Normal armor math (armor auras + Equipment fold into flat armor).
@@ -605,15 +668,20 @@ export function createGameStore(
           const skipBars = ignoresArmorBars(combat, result.outcome);
           const hitBars = skipBars ? 0 : bars;
           const hit = applyArmorToHit({ bars: hitBars, armor }, result.outcome, result.damage, baseDmg);
-          if (!skipBars) currentArmorBars[oppId] = hit.bars;
+          if (!skipBars && s.armorLockTurn[oppId] !== s.turn) currentArmorBars[oppId] = hit.bars;
           const hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'opponent', targetSlot, src));
+          let killed = false;
           if (hpDamage > 0) {
             const next = Math.max(0, cur - hpDamage);
             currentHp[oppId] = next;
             damagePopups[targetSlot] = (damagePopups[targetSlot] ?? 0) + hpDamage;
-            if (next <= 0) destroying.add(targetSlot);
+            if (next <= 0) {
+              destroying.add(targetSlot);
+              killed = true;
+            }
           }
-          return { currentHp, currentArmorBars, damagePopups, destroying: [...destroying] };
+          onHit(hpDamage, killed);
+          return { ...extra, currentHp, currentArmorBars, damagePopups, destroying: [...destroying] };
         });
       };
 
@@ -623,6 +691,17 @@ export function createGameStore(
        * opponent graveyard with its linked C-card), and finally advance to End.
        * Mirrors the original tail of the Resolution step.
        */
+      /** Round model: after Resolution, return to Battle while a Hero still has
+       *  an attack left and something is targetable. */
+      const playerHasAnotherRound = () => {
+        const s = get();
+        if (s.winner) return false;
+        const ready = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).some(
+          (a) => s.board[a] && (s.attacksMade[s.board[a]!] ?? 0) > 0 && heroCanAttack(s, 'player', a),
+        );
+        return ready && legalTargets(s, 'opponent').length > 0;
+      };
+
       const settleResolution = () => {
         setTimeout(() => {
           if (get().phase !== 'resolution') return;
@@ -664,13 +743,17 @@ export function createGameStore(
             };
           });
           awardPoints('player', gained);
-          if (destroyedAny) {
-            setTimeout(() => {
-              if (get().phase === 'resolution') goToPhase('end');
-            }, GRAVEYARD_TRAVEL_MS);
-          } else {
-            goToPhase('end');
-          }
+          const after = () => {
+            if (get().phase !== 'resolution') return;
+            if (playerHasAnotherRound()) {
+              set({ notice: makeNotice('Additional attacks available — Battle Phase') });
+              goToPhase('battle');
+            } else {
+              goToPhase('end');
+            }
+          };
+          if (destroyedAny) setTimeout(after, GRAVEYARD_TRAVEL_MS);
+          else after();
         }, OUTCOME_POPUP_MS);
       };
 
@@ -694,6 +777,10 @@ export function createGameStore(
           if (!targetSlot) continue;
           const oppId = s.opponentBoard[targetSlot];
           if (!oppId) continue;
+          if (s.weaponStrikes[src]) {
+            applyCombatHit(src, false);
+            continue;
+          }
           const srcId = s.board[src] ?? undefined;
           const srcCard = srcId ? s.cardsById[srcId] : undefined;
           const eqId = s.board[linkedCSlot(src)];
@@ -737,6 +824,19 @@ export function createGameStore(
       const beginResolution = () => {
         set({ outcomePopups: {}, resolutionRolls: {}, resolutionResults: {}, damagePopups: {} });
         const sources = Object.keys(get().attackTargets) as SlotId[];
+        set((s) => {
+          const attacksMade = { ...s.attacksMade };
+          const usedActivatedAbilities = { ...s.usedActivatedAbilities };
+          for (const src of sources) {
+            const id = s.board[src];
+            if (!id) continue;
+            attacksMade[id] = (attacksMade[id] ?? 0) + 1;
+            if (s.weaponStrikes[src]) {
+              usedActivatedAbilities[id] = [...(usedActivatedAbilities[id] ?? []), 'Disruptive Precision'];
+            }
+          }
+          return { attacksMade, usedActivatedAbilities };
+        });
         if (sources.length === 0) {
           setTimeout(() => {
             if (get().phase === 'resolution') goToPhase('end');
@@ -765,7 +865,10 @@ export function createGameStore(
                 const eff = effectiveStats(s, k as SlotId);
                 const attackerId = s.board[k as SlotId];
                 const special = isSpecialHero(attackerId ? s.cardsById[attackerId] : undefined);
-                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value, special);
+                const penalty = attackerId
+                  ? echoLeadPenalty(s, 'player', k as SlotId, s.attacksMade[attackerId] ?? 0)
+                  : 0;
+                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + penalty, special);
               }
               return { resolutionRolls: settled, resolutionResults: results };
             });
@@ -802,7 +905,9 @@ export function createGameStore(
           pendingCombatQueue: null,
           // Leaving Resolution for End consumes the attack declaration. The dice
           // + results linger with the outcome pop-up and clear together after it.
-          ...(next === 'end' ? { attackTargets: {}, targeting: null, aimPoint: null } : {}),
+          ...(next === 'end' || next === 'battle'
+            ? { attackTargets: {}, weaponStrikes: {}, targeting: null, aimPoint: null }
+            : {}),
         }));
         if (next === 'draw') {
           const handSize = get().hand.length;
@@ -836,9 +941,12 @@ export function createGameStore(
 
       const declareOpponentAttacks = () =>
         set((s) => {
+          // Stealth (Whiteout, Whisper) and forced targets (Iron Wall, Polar
+          // Presence) narrow the legal pool.
+          const legal = new Set(legalTargets(s, 'player'));
           const targets = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).flatMap((a) => {
             const id = s.board[a];
-            if (!id) return [];
+            if (!id || !legal.has(a)) return [];
             const hp = s.currentHp[id] ?? effectiveStats(s, a).hp.value;
             const bars = s.currentArmorBars[id] ?? heroMaxBars(s, 'player', a);
             return [{ slot: a, hp, bars, level: s.cardsById[id]?.level ?? 1 }];
@@ -848,10 +956,48 @@ export function createGameStore(
               ? [{ slot: o, dmg: opponentEffectiveStats(s, o).dmg.value }]
               : [],
           );
-          // Iron Wall: enemy attacks must target the forced Hero while it stands.
-          const forced = targets.find((t) => s.board[t.slot] === s.forcedTarget)?.slot ?? null;
-          return { oppAttackTargets: planAttacks({ attackers, targets, forced, difficulty: cpuDifficulty() }) };
+          const plan = planAttacks({ attackers, targets, forced: null, difficulty: cpuDifficulty() });
+          // Moonrise Ambush: the bonus attack goes at Daybreak's target.
+          for (const a of attackers) {
+            const id = s.opponentBoard[a.slot]!;
+            const pinned = s.oppPinnedTargets[id];
+            const pinSlot = pinned ? targets.find((t) => s.board[t.slot] === pinned)?.slot : undefined;
+            if (pinSlot && (s.attacksMade[id] ?? 0) >= 1) plan[a.slot] = pinSlot;
+          }
+          return { oppAttackTargets: plan };
         });
+
+      /** CPU round model: another Battle round while a Hero has attacks left. */
+      const oppHasAnotherRound = () => {
+        const s = get();
+        if (s.winner) return false;
+        const ready = OPP_SLOT_IDS.some((o) => {
+          const id = s.opponentBoard[o];
+          return id && (s.attacksMade[id] ?? 0) > 0 && heroCanAttack(s, 'opponent', o);
+        });
+        return ready && legalTargets(s, 'player').length > 0;
+      };
+
+      /** Declare the CPU's attacks and run Resolution (one round). */
+      const runOppAttackRound = () => {
+        declareOpponentAttacks();
+        setTimeout(() => {
+          if (!oppActive()) return;
+          set((s) => ({ phase: 'resolution', phaseAnnounce: s.phaseAnnounce + 1 }));
+          beginOpponentResolution();
+        }, OPP_PHASE_STEP_MS);
+      };
+
+      /** After a CPU Resolution settles: loop for extra attacks, else End. */
+      const afterOppResolution = () => {
+        if (!oppActive() || get().winner) return;
+        if (oppHasAnotherRound()) {
+          set((s) => ({ phase: 'battle', phaseAnnounce: s.phaseAnnounce + 1, oppAttackTargets: {} }));
+          setTimeout(() => oppActive() && runOppAttackRound(), OPP_PHASE_STEP_MS);
+        } else {
+          finishOpponentTurn();
+        }
+      };
 
       /** True while the opponent's auto-turn is the active turn. */
       const oppActive = () => get().activePlayer === 'opponent';
@@ -899,6 +1045,13 @@ export function createGameStore(
             usedActivatedAbilities: {},
             enemyStatDebuffs: {},
             forcedTarget: null,
+            attacksMade: {},
+            bonusAttacks: {},
+            weaponStrikes: {},
+            oppTurnStatBuffs: {},
+            oppPinnedTargets: {},
+            abilityCardsPlayed: 0,
+            enemyDownThisTurn: 0,
           }));
           goToPhase('draw');
         }, END_PHASE_DWELL_MS);
@@ -919,6 +1072,25 @@ export function createGameStore(
           setTimeout(() => finishOpponentTurn(), RESOLUTION_ROLL_DELAY_MS + 300);
           return;
         }
+        set((s) => {
+          const attacksMade = { ...s.attacksMade };
+          const bonusAttacks = { ...s.bonusAttacks };
+          const oppPinnedTargets = { ...s.oppPinnedTargets };
+          const heroes = OPP_SLOT_IDS.map((o) => s.opponentBoard[o]).filter((id): id is CardId => !!id);
+          const midnight = heroes.find((id) => RULE.moonrise(s.opponentCards[id]));
+          for (const src of sources) {
+            const id = s.opponentBoard[src];
+            if (!id) continue;
+            attacksMade[id] = (attacksMade[id] ?? 0) + 1;
+            // Moonrise Ambush: each Daybreak attack grants Midnight a pinned attack.
+            const target = s.oppAttackTargets[src];
+            if (midnight && midnight !== id && s.opponentCards[id]?.name.includes('Daybreak Marksman') && target) {
+              bonusAttacks[midnight] = (bonusAttacks[midnight] ?? 0) + 1;
+              oppPinnedTargets[midnight] = s.board[target]!;
+            }
+          }
+          return { attacksMade, bonusAttacks, oppPinnedTargets };
+        });
         setTimeout(() => {
           if (!oppActive()) return;
           const rolls: Record<string, DiceState> = {};
@@ -956,6 +1128,14 @@ export function createGameStore(
               const oppDamagePopups: Partial<Record<SlotId, number>> = {};
               const destroyingSet = new Set<SlotId>();
               const counters = { ...s.counters };
+              const untargetableTurn = { ...s.untargetableTurn };
+              const attackLockTurn = { ...s.attackLockTurn };
+              const madeExample = new Set(
+                Object.keys(s.usedActivatedAbilities).filter((id) =>
+                  s.usedActivatedAbilities[id]?.includes('Make An Example'),
+                ),
+              );
+              let discards = 0;
               // Resolve each opponent attacker's hit IN ORDER so Armor Bars deplete
               // per hit (a bar absorbs one hit then breaks).
               for (const src of Object.keys(s.oppAttackTargets) as OppSlotId[]) {
@@ -965,31 +1145,73 @@ export function createGameStore(
                 if (!target) continue;
                 const pid = s.board[target];
                 if (!pid) continue;
+                const attackerId = s.opponentBoard[src];
+                const atkCard = attackerId ? s.opponentCards[attackerId] : undefined;
+                const atkEqId = s.opponentCBoard[`OC${src[1]}` as OppCSlotId];
+                const atkEq = atkEqId ? s.opponentCards[atkEqId] : undefined;
+                const combat = combatHitAbilities(atkCard, atkEq);
                 const maxHp = effectiveStats(s, target).hp.value;
                 const armor = heroArmor(s, 'player', target);
                 const bars = currentArmorBars[pid] ?? heroMaxBars(s, 'player', target);
                 const baseDmg = opponentEffectiveStats(s, src).dmg.value;
+                const curHp = currentHp[pid] ?? maxHp;
+                if (attackerId && RULE.hitStealth(atkEq)) untargetableTurn[attackerId] = s.turn + 1;
+                // Headhunter-style finishers eliminate outright.
+                if (finisherEliminates(combat, s.cardsById[pid], { outcome: result.outcome, currentHp: curHp, bars })) {
+                  if (curHp > 0) {
+                    currentHp[pid] = 0;
+                    oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + curHp;
+                    destroyingSet.add(target);
+                    if (RULE.eliminateDiscard(atkEq)) discards++;
+                  }
+                  continue;
+                }
+                const skipBars = ignoresArmorBars(combat, result.outcome);
                 const hit = applyArmorToHit(
-                  { bars, armor },
+                  { bars: skipBars ? 0 : bars, armor },
                   result.outcome,
                   result.damage,
                   baseDmg,
                 );
-                currentArmorBars[pid] = hit.bars;
+                // Shell Up: bars still absorb the hit but aren't reduced.
+                if (!skipBars && s.armorLockTurn[pid] !== s.turn) currentArmorBars[pid] = hit.bars;
                 const hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'player', target, src));
                 if (hpDamage > 0) {
                   const cur = currentHp[pid] ?? maxHp;
                   const next = Math.max(0, cur - hpDamage);
                   currentHp[pid] = next;
                   oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + hpDamage;
-                  if (next <= 0) destroyingSet.add(target);
+                  if (next <= 0) {
+                    destroyingSet.add(target);
+                    if (RULE.eliminateDiscard(atkEq)) discards++;
+                  }
+                  if (attackerId && RULE.makeAnExample(atkCard) && !madeExample.has(attackerId)) {
+                    madeExample.add(attackerId);
+                    attackLockTurn[pid] = s.turn + 1;
+                  }
                   // "Each time this Hero inflicts damage on an enemy Hero" counters.
-                  const attackerId = s.opponentBoard[src];
                   const ca = attackerId ? counterAbility(s.opponentCards[attackerId]) : null;
                   if (attackerId && ca?.effect.gain === 'inflictDamage') counters[attackerId] = (counters[attackerId] ?? 0) + 1;
                 }
               }
+              const usedActivatedAbilities = { ...s.usedActivatedAbilities };
+              for (const id of madeExample) {
+                const u = usedActivatedAbilities[id] ?? [];
+                if (!u.includes('Make An Example')) usedActivatedAbilities[id] = [...u, 'Make An Example'];
+              }
+              // Anvil: one random player Hand card per elimination.
+              let hand = s.hand;
+              const lost: CardId[] = [];
+              for (let i = 0; i < discards && hand.length; i++) {
+                const c = hand[Math.floor(Math.random() * hand.length)];
+                hand = hand.filter((id) => id !== c);
+                lost.push(c);
+              }
               return {
+                ...(lost.length ? { hand, graveyard: [...s.graveyard, ...lost] } : {}),
+                untargetableTurn,
+                attackLockTurn,
+                usedActivatedAbilities,
                 counters,
                 oppOutcomePopups: popups,
                 oppDamagePopups,
@@ -1049,9 +1271,9 @@ export function createGameStore(
               });
               awardPoints('opponent', gained);
               if (destroyedAny) {
-                setTimeout(() => finishOpponentTurn(), GRAVEYARD_TRAVEL_MS);
+                setTimeout(afterOppResolution, GRAVEYARD_TRAVEL_MS);
               } else {
-                finishOpponentTurn();
+                afterOppResolution();
               }
             }, OUTCOME_POPUP_MS);
           }, DICE_ROLL_MS + DICE_HOLD_MS);
@@ -1410,6 +1632,17 @@ export function createGameStore(
             oppSummon: { cardId, slotId: obSlot },
           }));
           revealOppCard(cardId);
+          // Overpower: each Ability Card the CPU activates gives +30 ACC this turn.
+          set((st) => {
+            const buffs = { ...st.oppTurnStatBuffs };
+            for (const o of OPP_SLOT_IDS) {
+              const hid = st.opponentBoard[o];
+              if (hid && RULE.overpower(st.opponentCards[hid])) {
+                buffs[hid] = { ...buffs[hid], acc: (buffs[hid]?.acc ?? 0) + 30 };
+              }
+            }
+            return { oppTurnStatBuffs: buffs };
+          });
           const runStep = (i: number) => {
             if (!oppActive() || get().winner) return;
             if (i >= fx.length || fx[i]() === false) {
@@ -1473,6 +1706,267 @@ export function createGameStore(
         revealOppCard(plan.cardId);
       };
 
+
+      // ---- CPU Hero abilities: on-Set triggers and activated abilities ------
+
+      interface OppAbility { cardId: CardId; name: string; fx: OppFx[] }
+      /** Heroes an ability just Set, whose own on-Set triggers run next. */
+      const oppSetQueue: { cardId: CardId; kind: SetKind }[] = [];
+
+      /** Showcase a CPU Hero's ability, then run its steps one at a time. */
+      const runOppAbility = (a: OppAbility, done: () => void) => {
+        set({ abilityShowcase: { cardId: a.cardId, abilityName: a.name } });
+        scheduleShowcaseClear(a.cardId);
+        const runStep = (i: number) => {
+          if (get().winner) return;
+          if (i >= a.fx.length || a.fx[i]() === false) {
+            setTimeout(done, OPP_PLAY_GAP_MS);
+            return;
+          }
+          setTimeout(() => runStep(i + 1), OPP_EFFECT_STEP_MS);
+        };
+        setTimeout(() => runStep(0), ABILITY_SHOWCASE_MS);
+      };
+
+      /** Run abilities back to back, then any on-Set triggers they caused. */
+      const runOppAbilities = (list: OppAbility[], done: () => void) => {
+        const next = (i: number) => {
+          if (get().winner) return;
+          if (i < list.length) {
+            runOppAbility(list[i], () => next(i + 1));
+            return;
+          }
+          const queued = oppSetQueue.shift();
+          if (!queued) {
+            done();
+            return;
+          }
+          const more = oppOnSetAbilities(queued.cardId, queued.kind, []);
+          if (!more.length) {
+            next(i);
+            return;
+          }
+          setTimeout(() => runOppAbilities(more, () => next(i)), OPP_PLAY_SHOWCASE_MS);
+        };
+        next(0);
+      };
+
+      const oppUniqueClash = (s: GameState, c: Card | undefined) =>
+        !!c?.unique && OPP_SLOT_IDS.some((o) => s.opponentCards[s.opponentBoard[o] ?? '']?.name === c.name);
+
+      /** Normal Set `id` (already removed from its pile) into CPU slot `o`. */
+      const oppPlaceHero = (id: CardId, o: OppSlotId) => {
+        set((st) => ({ opponentBoard: { ...st.opponentBoard, [o]: id }, oppSummon: { cardId: id, slotId: o } }));
+        revealOppCard(id);
+        oppSetQueue.push({ cardId: id, kind: 'normal' });
+      };
+
+      /** The on-Set triggers a CPU Hero fires for this Set. Optional ones only
+       *  on Normal/Hard; mandatory ones always. */
+      const oppOnSetAbilities = (cardId: CardId, kind: SetKind, materials: CardId[]): OppAbility[] => {
+        const s = get();
+        const card = s.opponentCards[cardId];
+        if (!card) return [];
+        const smart = cpuDifficulty() !== 'easy';
+        const out: OppAbility[] = [];
+        const has = (re: RegExp) => card.abilities?.some((a) => re.test(a));
+        if (kind === 'normal' && has(/^Supply Disruption:/) && s.hand.length) {
+          out.push({ cardId, name: 'Supply Disruption', fx: [() => {
+            const st = get();
+            if (!st.hand.length) return false;
+            const id = st.hand[Math.floor(Math.random() * st.hand.length)];
+            set({ hand: st.hand.filter((x) => x !== id), replen: [...st.replen, id],
+              notice: makeNotice(`Supply Disruption — ${st.cardsById[id]?.name} sent to Replen`) });
+          }] });
+        }
+        if ((kind === 'normal' || kind === 'replen') && smart && has(/^Field Disruption:/)) {
+          const eq = (['C1', 'C2', 'C3', 'C4'] as SlotId[]).filter((c) => s.board[c]);
+          if (eq.length) {
+            out.push({ cardId, name: 'Field Disruption', fx: [() => {
+              const st = get();
+              const live = (['C1', 'C2', 'C3', 'C4'] as SlotId[]).filter((c) => st.board[c]);
+              if (!live.length) return false;
+              const c = live.reduce((a, b) =>
+                equipValue(st.cardsById[st.board[b]!]) > equipValue(st.cardsById[st.board[a]!]) ? b : a);
+              const id = st.board[c]!;
+              set({ board: { ...st.board, [c]: null }, replen: [...st.replen, id],
+                notice: makeNotice(`Field Disruption — ${st.cardsById[id]?.name} sent to Replen`) });
+            }] });
+          }
+        }
+        if (kind === 'commit' && has(/^Domination:/)) {
+          const normals = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).filter(
+            (a) => s.board[a] && !isSpecialHero(s.cardsById[s.board[a]!]),
+          );
+          if (normals.length) {
+            out.push({ cardId, name: 'Domination', fx: [() => {
+              const st = get();
+              const live = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).filter(
+                (a) => st.board[a] && !isSpecialHero(st.cardsById[st.board[a]!]),
+              );
+              for (const a of live) destroyPlayerHero(a);
+              set({ notice: makeNotice(`Domination — ${live.length} Normal Hero${live.length === 1 ? '' : 'es'} destroyed`) });
+            }] });
+          }
+        }
+        if (smart && has(/^Reclaim Ops:/)) {
+          const spell = s.opponentGraveyard.find((id) => s.opponentCards[id]?.type === 'B');
+          if (spell) {
+            out.push({ cardId, name: 'Reclaim Ops', fx: [() => {
+              const st = get();
+              const id = st.opponentGraveyard.find((x) => st.opponentCards[x]?.type === 'B');
+              if (!id) return false;
+              set({ opponentGraveyard: st.opponentGraveyard.filter((x) => x !== id),
+                opponentHand: [...st.opponentHand, id] });
+            }] });
+          }
+        }
+        if (kind === 'replen' && smart && card.name.includes('Jackal')) {
+          for (const m of materials) {
+            if (!RULE.shadowHack(s.opponentCards[m]) || !s.deck.length) continue;
+            out.push({ cardId: m, name: 'Shadow Hack', fx: [() => {
+              const st = get();
+              if (!st.opponentReplen.includes(m)) return false;
+              set({ opponentReplen: st.opponentReplen.filter((x) => x !== m),
+                opponentGraveyard: [...st.opponentGraveyard, m] });
+            }, () => {
+              const st = get();
+              if (!st.deck.length) return false;
+              const top = st.deck[st.deck.length - 1];
+              set({ deck: st.deck.slice(0, -1), replen: [...st.replen, top],
+                notice: makeNotice('Shadow Hack — your top card was sent to Replen') });
+            }] });
+          }
+        }
+        return out;
+      };
+
+      /** After a CPU Set: run its triggers (if any) before the next play. */
+      const afterOppSet = (cardId: CardId, kind: SetKind, materials: CardId[], done: () => void) => {
+        const list = oppOnSetAbilities(cardId, kind, materials);
+        if (!list.length) {
+          setTimeout(done, OPP_PLAY_STEP_MS);
+          return;
+        }
+        setTimeout(() => runOppAbilities(list, done), OPP_PLAY_STEP_MS);
+      };
+
+      /** The next once-per-turn activated ability the CPU (Normal/Hard) wants. */
+      const planOppActivation = (): OppAbility | null => {
+        const s = get();
+        const d = cpuDifficulty();
+        if (d === 'easy') return null;
+        const used = (id: CardId, name: string) => (s.usedActivatedAbilities[id] ?? []).includes(name);
+        const heroes = OPP_SLOT_IDS.flatMap((o) => {
+          const id = s.opponentBoard[o];
+          return id && s.opponentCards[id] ? [{ o, id, card: s.opponentCards[id] }] : [];
+        });
+        const can = (o: OppSlotId) => heroCanAttack(s, 'opponent', o);
+        const hasAbility = (c: Card, n: string) => c.abilities?.some((a) => a.startsWith(`${n}:`));
+        const fodderFor = (selfId: CardId, extra: (c: Card) => boolean = () => true) => {
+          const pool = heroes.filter((h) => h.id !== selfId && extra(h.card) && (!can(h.o) || (h.card.level ?? 1) <= 1));
+          return pool.length ? pool.reduce((a, b) => (heroValue(b.card) < heroValue(a.card) ? b : a)) : null;
+        };
+        const mark = (id: CardId, name: string) =>
+          set((st) => ({ usedActivatedAbilities: { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), name] } }));
+        const accBuff = (id: CardId, amt: number) =>
+          set((st) => ({ oppTurnStatBuffs: { ...st.oppTurnStatBuffs, [id]: { ...st.oppTurnStatBuffs[id], acc: (st.oppTurnStatBuffs[id]?.acc ?? 0) + amt } } }));
+        const addAttacks = (id: CardId, n: number) =>
+          set((st) => ({ bonusAttacks: { ...st.bonusAttacks, [id]: (st.bonusAttacks[id] ?? 0) + n } }));
+        const discard = (id: CardId): OppFx => () => {
+          if (!get().opponentHand.includes(id)) return false;
+          oppSendFromHand(id, 'graveyard');
+        };
+        const openSlot = OPP_SLOT_IDS.find((o) => !s.opponentBoard[o]);
+
+        for (const h of heroes) {
+          const { id, card, o } = h;
+          const wrap = (name: string, fx: OppFx[]): OppAbility => {
+            mark(id, name);
+            return { cardId: id, name, fx };
+          };
+          if (hasAbility(card, 'Wasteland Deadeye') && !used(id, 'Wasteland Deadeye') && can(o)) {
+            const cost = cheapestHandCard(s, id);
+            if (cost && (d === 'hard' || s.opponentHand.length >= 3)) {
+              return wrap('Wasteland Deadeye', [discard(cost), () => accBuff(id, 30)]);
+            }
+          }
+          if (hasAbility(card, 'Sunrise Ambush') && !used(id, 'Sunrise Ambush') && can(o) &&
+              heroes.some((x) => x.card.name === 'Midnight Marksman')) {
+            const n = Math.min(d === 'hard' ? 2 : 1, s.opponentHand.length - 1);
+            if (n >= 1) {
+              const picks = [...s.opponentHand].sort(
+                (a, b) => cardValue(s.opponentCards[a]) - cardValue(s.opponentCards[b])).slice(0, n);
+              return wrap('Sunrise Ambush', [...picks.map(discard), () => addAttacks(id, n)]);
+            }
+          }
+          if (hasAbility(card, 'By Any Means') && !used(id, 'By Any Means') && can(o)) {
+            const f = fodderFor(id, (c) => c.allegiance === 'Dictate');
+            if (f) {
+              return wrap('By Any Means', [() => {
+                const st = get();
+                if (st.opponentBoard[f.o] !== f.id) return false;
+                const oc = `OC${f.o[1]}` as OppCSlotId;
+                const cid = st.opponentCBoard[oc];
+                set({ opponentBoard: { ...st.opponentBoard, [f.o]: null },
+                  opponentCBoard: cid ? { ...st.opponentCBoard, [oc]: null } : st.opponentCBoard,
+                  opponentReplen: [...st.opponentReplen, f.id, ...(cid ? [cid] : [])] });
+              }, () => addAttacks(id, 1)]);
+            }
+          }
+          if (hasAbility(card, 'Armored Aggro') && !used(id, 'Armored Aggro')) {
+            const max = opponentEffectiveStats(s, o).hp.value;
+            const f = fodderFor(id);
+            if (f && (s.currentHp[id] ?? max) >= max * 0.6 && heroes.length >= 3) {
+              return wrap('Armored Aggro', [() => {
+                if (get().opponentBoard[f.o] !== f.id) return false;
+                destroyOppHero(f.o);
+              }, () => set({ oppForcedTarget: { cardId: id, turn: get().turn + 1 },
+                notice: makeNotice(`Armored Aggro — you must target ${card.name} next turn`) })]);
+            }
+          }
+          if (hasAbility(card, 'Continuation') && !used(id, 'Continuation')) {
+            const deck = s.opponentDeck;
+            let top: CardId | undefined;
+            for (let i = deck.length - 1; i >= 0; i--) {
+              const c = s.opponentCards[deck[i]];
+              if (c?.type === 'A' && isSpecialHero(c) && c.name.includes('Zero') && c.name !== card.name) { top = deck[i]; break; }
+            }
+            if (top && heroValue(s.opponentCards[top]) > heroValue(card) && !oppUniqueClash(s, s.opponentCards[top])) {
+              const tid = top;
+              return wrap('Continuation', [() => {
+                if (get().opponentBoard[o] !== id) return false;
+                destroyOppHero(o);
+              }, () => {
+                const st = get();
+                if (!st.opponentDeck.includes(tid) || st.opponentBoard[o]) return false;
+                set({ opponentDeck: st.opponentDeck.filter((x) => x !== tid) });
+                oppPlaceHero(tid, o);
+              }, oppDisturb]);
+            }
+          }
+          if (hasAbility(card, 'Dictate Call-In') && !used(id, 'Dictate Call-In') && openSlot && s.opponentDeck.length >= 3) {
+            return wrap('Dictate Call-In', [() => {
+              const st = get();
+              const n = Math.min(3, st.opponentDeck.length);
+              const revealed = st.opponentDeck.slice(st.opponentDeck.length - n);
+              const slot = OPP_SLOT_IDS.find((x) => !st.opponentBoard[x]);
+              const hits = revealed.filter((x) => {
+                const c = st.opponentCards[x];
+                return c?.type === 'A' && c.allegiance === 'Dictate' && !isSpecialHero(c) && !oppUniqueClash(st, c);
+              });
+              const keep = slot && hits.length
+                ? hits.reduce((a, b) => (heroValue(st.opponentCards[b]) > heroValue(st.opponentCards[a]) ? b : a))
+                : null;
+              set({ opponentDeck: st.opponentDeck.slice(0, st.opponentDeck.length - n),
+                opponentReplen: [...st.opponentReplen, ...revealed.filter((x) => x !== keep)] });
+              if (keep && slot) oppPlaceHero(keep, slot);
+            }]);
+          }
+        }
+        return null;
+      };
+
       /**
        * One CPU Main-phase play, re-reading the live board each time. Easy plays
        * at most one card of each type (Hero, Equipment, Ability) per turn, never
@@ -1493,8 +1987,9 @@ export function createGameStore(
         if (can('A')) {
           const plan = planTribute(s, d);
           if (plan) {
+            const mats = plan.materials.flatMap((o) => (s.opponentBoard[o] ? [s.opponentBoard[o]!] : []));
             oppTributeSet(plan);
-            settle();
+            afterOppSet(plan.cardId, plan.kind, mats, done);
             return 'A';
           }
           const slot = OPP_SLOT_IDS.find((o) => !s.opponentBoard[o]);
@@ -1506,7 +2001,7 @@ export function createGameStore(
               oppSummon: { cardId, slotId: slot },
             }));
             revealOppCard(cardId);
-            settle();
+            afterOppSet(cardId, 'normal', [], done);
             return 'A';
           }
         }
@@ -1523,6 +2018,12 @@ export function createGameStore(
             settle();
             return 'C';
           }
+        }
+
+        const act = planOppActivation();
+        if (act) {
+          runOppAbilities([act], done);
+          return 'A';
         }
 
         if (easy && can('B') && castOppSpell('main', done)) return 'B';
@@ -1563,12 +2064,7 @@ export function createGameStore(
             played.B++;
             return;
           }
-          declareOpponentAttacks();
-          setTimeout(() => {
-            if (!oppActive()) return;
-            set((s) => ({ phase: 'resolution', phaseAnnounce: s.phaseAnnounce + 1 }));
-            beginOpponentResolution();
-          }, OPP_PHASE_STEP_MS);
+          runOppAttackRound();
         };
         next();
       };
@@ -1587,6 +2083,13 @@ export function createGameStore(
           activePlayer: 'opponent',
           // "Until the end of your turn" buffs expire as the player's turn ends.
           turnStatBuffs: {},
+          attacksMade: {},
+          bonusAttacks: {},
+          oppPinnedTargets: {},
+          // CPU once-per-turn abilities refresh as its turn starts.
+          usedActivatedAbilities: Object.fromEntries(
+            Object.entries(s.usedActivatedAbilities).filter(([id]) => !s.opponentCards[id]),
+          ),
           phase: 'draw',
           phaseAnnounce: s.phaseAnnounce + 1,
         }));
@@ -1700,6 +2203,9 @@ export function createGameStore(
           break;
         case 'forceTarget':
           forcedTarget = sourceId;
+          break;
+        case 'armorBarsLock':
+          set({ armorLockTurn: { ...s.armorLockTurn, [sourceId]: s.turn + 1 } });
           break;
         default:
           break;
@@ -1981,6 +2487,10 @@ export function createGameStore(
         slotId !== null &&
         canDropCard(s.board, s.cardsById, slotId, card)
       ) {
+        if (card.type === 'B' && abilityCardGated(card)) {
+          set({ dragging: null });
+          return;
+        }
         if (requiresTribute(card)) {
           // Hold the card in hand and open material selection instead of placing.
           // The target slot is chosen AFTER materials are consumed (they free up
@@ -2016,6 +2526,7 @@ export function createGameStore(
       // Next available legal slot in board order; do nothing if there is none.
       const target = validTargetSlots(s.board, card.type)[0];
       if (!target) return;
+      if (card.type === 'B' && abilityCardGated(card)) return;
       commitPlacement(cardId, card.type, target);
     },
 
@@ -2511,15 +3022,36 @@ export function createGameStore(
         // source until the pointer moves.
         const attackTargets = { ...s.attackTargets };
         delete attackTargets[slotId];
-        return { targeting: slotId, attackTargets, aimPoint: null };
+        const weaponStrikes = { ...s.weaponStrikes };
+        delete weaponStrikes[slotId];
+        return { targeting: slotId, attackTargets, weaponStrikes, aimPoint: null };
       }),
 
-    assignTarget: (oppSlot) =>
+    assignTarget: (oppSlot, weapon = false) =>
       set((s) => {
         if (s.phase !== 'battle' || !s.targeting) return s;
         if (!s.opponentBoard[oppSlot]) return s;
+        const src = s.targeting;
+        const weaponStrikes = { ...s.weaponStrikes };
+        delete weaponStrikes[src];
+        if (weapon) {
+          if (!canStrikeWeapon(s, src, oppSlot)) return s;
+          weaponStrikes[src] = true;
+        } else if (!legalTargets(s, 'opponent').includes(oppSlot)) {
+          const forced = legalTargets(s, 'opponent') as OppSlotId[];
+          return {
+            notice: makeNotice(
+              !isTargetable(s, 'opponent', oppSlot)
+                ? `${s.opponentCards[s.opponentBoard[oppSlot]!]?.name} can't be targeted for attacks`
+                : forced.length
+                  ? `You must target ${s.opponentCards[s.opponentBoard[forced[0]]!]?.name}`
+                  : 'No legal target',
+            ),
+          };
+        }
         return {
-          attackTargets: { ...s.attackTargets, [s.targeting]: oppSlot },
+          attackTargets: { ...s.attackTargets, [src]: oppSlot },
+          weaponStrikes,
           targeting: null,
           aimPoint: null,
         };
@@ -2536,7 +3068,19 @@ export function createGameStore(
   trackFieldEntries(store);
   trackOppGraveyard(store);
   trackEquipment(store);
+  trackWingman(store);
+  trackUnnervingSurvival(store);
   return store;
+}
+
+/** Disruptive Precision: can the aiming player Hero in `src` strike the Weapon
+ *  equipped to the CPU Hero in `oppSlot` this turn? */
+export function canStrikeWeapon(s: GameState, src: SlotId, oppSlot: OppSlotId): boolean {
+  const id = s.board[src];
+  if (!id || !RULE.disruptivePrecision(s.cardsById[id])) return false;
+  if ((s.usedActivatedAbilities[id] ?? []).includes('Disruptive Precision')) return false;
+  const wId = s.opponentCBoard[`OC${oppSlot[1]}` as OppCSlotId];
+  return !!wId && s.opponentCards[wId]?.subType === 'Weapon';
 }
 
 /**
@@ -2585,9 +3129,17 @@ function trackFieldEntries(store: StoreApi<GameStore>) {
       setTurnAttack: prune(s.setTurnAttack),
       counters: prune(s.counters),
       enemyStatDebuffs: prune(s.enemyStatDebuffs),
+      untargetableTurn: prune(s.untargetableTurn),
+      attackLockTurn: prune(s.attackLockTurn),
+      armorLockTurn: prune(s.armorLockTurn),
+      bonusAttacks: prune(s.bonusAttacks),
+      attacksMade: prune(s.attacksMade),
+      oppPinnedTargets: prune(s.oppPinnedTargets),
+      oppTurnStatBuffs: prune(s.oppTurnStatBuffs),
       forcedTarget: s.forcedTarget && onField.has(s.forcedTarget) ? s.forcedTarget : null,
+      oppForcedTarget: s.oppForcedTarget && onField.has(s.oppForcedTarget.cardId) ? s.oppForcedTarget : null,
     };
-    if (next.forcedTarget !== s.forcedTarget) changed = true;
+    if (next.forcedTarget !== s.forcedTarget || next.oppForcedTarget !== s.oppForcedTarget) changed = true;
     if (changed) store.setState(next);
   });
 }
@@ -2676,8 +3228,78 @@ function trackEquipment(store: StoreApi<GameStore>) {
 
 /** Stamp the turn each card enters the CPU's GY (Alliance of Zero reads "last
  *  turn"); forget cards that leave it. */
+/** Unnerving Survival (CPU Zero-Soldier, Normal/Hard): once per turn, when it
+ *  goes from the CPU Hand or Replen to the GY, it Normal Sets itself. */
+function trackUnnervingSurvival(store: StoreApi<GameStore>) {
+  store.subscribe((s, prev) => {
+    if (s.opponentGraveyard === prev.opponentGraveyard || (s.difficulty ?? 'easy') === 'easy') return;
+    const before = new Set(prev.opponentGraveyard);
+    const fromPile = new Set([...prev.opponentHand, ...prev.opponentReplen]);
+    const id = s.opponentGraveyard.find(
+      (x) => !before.has(x) && fromPile.has(x) && RULE.unnervingSurvival(s.opponentCards[x]),
+    );
+    if (!id) return;
+    const tag = `Unnerving Survival#${s.turn}`;
+    if ((s.usedActivatedAbilities[id] ?? []).includes(tag)) return;
+    setTimeout(() => {
+      const st = store.getState();
+      if (st.winner || !st.opponentGraveyard.includes(id)) return;
+      const name = st.opponentCards[id]?.name;
+      if (OPP_SLOT_IDS.some((o) => st.opponentCards[st.opponentBoard[o] ?? '']?.name === name)) return;
+      const slot = OPP_SLOT_IDS.find((o) => !st.opponentBoard[o]);
+      if (!slot) return;
+      store.setState({
+        opponentGraveyard: st.opponentGraveyard.filter((x) => x !== id),
+        opponentBoard: { ...st.opponentBoard, [slot]: id },
+        oppSummon: { cardId: id, slotId: slot },
+        usedActivatedAbilities: { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), tag] },
+        notice: makeNotice(`Unnerving Survival — ${name} returns to the field`),
+      });
+      setTimeout(() => {
+        const cur = store.getState();
+        if (cur.oppSummon?.cardId === id) store.setState({ oppSummon: null });
+      }, OPP_PLAY_SHOWCASE_MS);
+    }, 700);
+  });
+}
+
+/** Wingman: the first time it reaches the player's GY it returns to the Hand. */
+function trackWingman(store: StoreApi<GameStore>) {
+  store.subscribe((s, prev) => {
+    if (s.graveyard === prev.graveyard) return;
+    const before = new Set(prev.graveyard);
+    const back = s.graveyard.filter(
+      (id) => !before.has(id) && !s.wingmanUsed[id] && RULE.returnsFromGy(s.cardsById[id]),
+    );
+    if (!back.length) return;
+    // Let the GY glide land before it flies back to the Hand.
+    setTimeout(() => {
+      const st = store.getState();
+      const ids = back.filter((id) => st.graveyard.includes(id));
+      if (!ids.length) return;
+      const used = { ...st.wingmanUsed };
+      for (const id of ids) used[id] = true;
+      store.setState({
+        graveyard: st.graveyard.filter((id) => !ids.includes(id)),
+        hand: [...st.hand, ...ids],
+        wingmanUsed: used,
+        notice: makeNotice('Wingman returns to your Hand'),
+      });
+    }, 600);
+  });
+}
+
 function trackOppGraveyard(store: StoreApi<GameStore>) {
   store.subscribe((s, prev) => {
+    if (s.opponentGraveyard !== prev.opponentGraveyard && s.activePlayer === 'player') {
+      // Scavenge The Dead: count CPU Heroes leaving the field for the GY on our turn.
+      const before = new Set(prev.opponentGraveyard);
+      const onField = new Set(Object.values(prev.opponentBoard));
+      const down = s.opponentGraveyard.filter(
+        (id) => !before.has(id) && onField.has(id) && s.opponentCards[id]?.type === 'A',
+      ).length;
+      if (down) store.setState({ enemyDownThisTurn: store.getState().enemyDownThisTurn + down });
+    }
     if (s.opponentGraveyard === prev.opponentGraveyard) return;
     const before = new Set(prev.opponentGraveyard);
     const inGy = new Set(s.opponentGraveyard);
