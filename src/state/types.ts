@@ -307,17 +307,43 @@ export interface OnSetChoice {
  * Convoy Incoming: "Send 1 card from your Hand to the GY"). The rest of the
  * spell resolves once the cost is paid. Null when no cost pick is open.
  */
-/** A mid-resolution B-card spell step awaiting the player's mandatory pick.
- *  `reveal`: pick 1 of the revealed eligible cards for the Hand (the rest of
- *  `revealed` go to the step's pile). `equipAlly`: pick the ally Hero to equip. */
+/** A mid-resolution B-card spell step awaiting the player's pick (built by the
+ *  shared spell engine, `src/cards/spellEngine.ts`). Options may be the
+ *  player's or the CPU's cards (e.g. Disarm targets an enemy Weapon). */
+export type SpellChoiceKind =
+  | 'reveal'
+  | 'equipAlly'
+  | 'destroyEnemyEquip'
+  | 'standoffOwn'
+  | 'standoffEnemy'
+  | 'revealHeroes'
+  | 'sendOwnHero'
+  | 'recoverSentLastTurn'
+  | 'sendFromHand';
+
+/** What a spell remembers between its steps. */
+export interface SpellMemo {
+  /** Card sent by a `sendOwnHero` step ("the same Allegiance"). */
+  sent?: CardId;
+  /** Own Hero picked for Unfortunate Standoff. */
+  own?: CardId;
+  /** Cards taken off the Deck by a reveal step, awaiting the pick. */
+  revealed?: CardId[];
+}
+
 export interface SpellChoice {
   sourceCardId: CardId;
   stepIndex: number;
-  kind: 'reveal' | 'equipAlly';
+  kind: SpellChoiceKind;
   prompt: string;
+  /** Confirm-button label. */
+  button: string;
   options: CardId[];
-  /** `reveal` only: every card taken off the top of the Deck. */
+  /** Reveal steps: every card taken off the top of the Deck. */
   revealed?: CardId[];
+  /** "you can …" steps: the player may decline, ending the spell. */
+  optional?: boolean;
+  memo?: SpellMemo;
 }
 
 export interface SpellCostChoice {
@@ -448,6 +474,8 @@ export interface GameState {
   mulligan: 'offer' | 'done' | null;
   /** Turn each card entered the opponent's GY (Alliance of Zero checks "last turn"). */
   oppGySentTurn: Record<CardId, number>;
+  /** Turn each card entered the player's GY. */
+  playerGySentTurn: Record<CardId, number>;
   /** A paused Resolution awaiting the player's yes/no on Snow Viper's Bunker
    *  Busting Round, or null when combat is not paused for it. */
   combatPrompt: CombatPrompt | null;

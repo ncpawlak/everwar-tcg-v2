@@ -36,8 +36,39 @@ describe('parseSpell', () => {
     ]);
   });
 
+  it('parses destroy / standoff / reveal-heroes / send-and-tutor / recover spells', () => {
+    expect(parseSpell(text('Disarm'))).toEqual({ steps: [{ kind: 'destroyEnemyEquip', subType: 'Weapon' }] });
+    expect(parseSpell(text('Unfortunate Standoff'))).toEqual({ steps: [{ kind: 'standoff', destroyBoth: true }] });
+    expect(parseSpell(text('Ruined Patrol'))?.steps).toEqual([
+      { kind: 'revealHeroes', count: 3, toGy: 2, toReplen: 1 },
+      { kind: 'tutor', count: 1, select: { cardType: 'A', family: 'Jackal' } },
+      { kind: 'disturb' },
+    ]);
+    expect(parseSpell(text('Team Contingency'))?.steps).toEqual([
+      { kind: 'sendOwnHero', to: 'graveyard' },
+      { kind: 'tutor', count: 1, select: { cardType: 'A' }, sameAllegianceAsSent: true },
+      { kind: 'disturb' },
+    ]);
+    expect(parseSpell(text('Alliance of Zero'))?.steps).toEqual([
+      { kind: 'recoverSentLastTurn', select: { cardType: 'A', allegiance: 'Dictate' } },
+      { kind: 'sendFromHand', select: { cardType: 'A', family: 'Zero' }, to: 'graveyard' },
+    ]);
+  });
+
+  it('parses every library B-card except the known unimplemented ones', () => {
+    const unimplemented = [
+      '10x Scope',
+      'Wind Adjustments',
+      'Target Designation',
+      'Reinforcement Chopper',
+      'Armor Piercing Rounds',
+      'Battlefield Scavenge',
+    ];
+    const unparsed = ABILITY_LIBRARY.filter((a) => !parseSpell(a.text)).map((a) => a.name);
+    expect(unparsed.sort()).toEqual([...unimplemented].sort());
+  });
+
   it('returns null for wording it does not understand', () => {
-    expect(parseSpell(text('Disarm'))).toBeNull();
     expect(parseSpell('Reveal the top 5 cards of your Deck.')).toBeNull();
     expect(parseSpell('')).toBeNull();
   });

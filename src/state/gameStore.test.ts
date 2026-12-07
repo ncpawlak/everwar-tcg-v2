@@ -2456,6 +2456,154 @@ describe('B-card spells', () => {
     expect(store.getState().abilityCardsPlayed).toBe(0);
     vi.useRealTimers();
   });
+
+  it('Disarm: destroys the chosen enemy Weapon', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const spell = 'card-ability-17';
+    const oc = Object.values(base.opponentCards);
+    const enemy = oc.find((c) => c.type === 'A')!.id;
+    const weapon = oc.find((c) => c.type === 'C' && c.subType === 'Weapon')!.id;
+    const store = createGameStore({
+      ...base,
+      hand: [spell],
+      deck: base.deck.filter((id) => id !== spell),
+      phase: 'battle',
+      turn: 2,
+      opponentBoard: { ...base.opponentBoard, O1: enemy },
+      opponentCBoard: { ...base.opponentCBoard, OC1: weapon },
+    });
+    cast(store, spell);
+    expect(store.getState().spellChoice).toMatchObject({ kind: 'destroyEnemyEquip', options: [weapon] });
+    store.getState().resolveSpellChoice(weapon);
+    const s = store.getState();
+    expect(s.opponentCBoard.OC1).toBeNull();
+    expect(s.opponentGraveyard).toContain(weapon);
+    expect(s.opponentBoard.O1).toBe(enemy);
+    vi.useRealTimers();
+  });
+
+  it('Unfortunate Standoff: pick your Hero, then an enemy of equal or lower Level; both are destroyed', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const spell = 'card-ability-14';
+    const mine = Object.values(base.cardsById).filter((c) => c.type === 'A').sort((a, b) => (b.level ?? 1) - (a.level ?? 1))[0];
+    const enemy = Object.values(base.opponentCards).find((c) => c.type === 'A' && (c.level ?? 1) <= (mine.level ?? 1))!;
+    const store = createGameStore({
+      ...base,
+      hand: [spell],
+      deck: base.deck.filter((id) => id !== spell && id !== mine.id),
+      phase: 'battle',
+      turn: 2,
+      board: { ...base.board, A1: mine.id },
+      opponentBoard: { ...base.opponentBoard, O1: enemy.id },
+    });
+    cast(store, spell);
+    expect(store.getState().spellChoice).toMatchObject({ kind: 'standoffOwn', options: [mine.id] });
+    store.getState().resolveSpellChoice(mine.id);
+    expect(store.getState().spellChoice).toMatchObject({ kind: 'standoffEnemy', options: [enemy.id] });
+    store.getState().resolveSpellChoice(enemy.id);
+    const s = store.getState();
+    expect(s.spellChoice).toBeNull();
+    expect(s.board.A1).toBeNull();
+    expect(s.graveyard).toContain(mine.id);
+    expect(s.opponentBoard.O1).toBeNull();
+    expect(s.opponentGraveyard).toContain(enemy.id);
+    vi.useRealTimers();
+  });
+
+  it('Ruined Patrol: picked revealed Hero to Replen, the rest to GY, then tutor a Jackal and Disturb', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const spell = 'card-ability-4';
+    const isJackal = (id: string) => base.cardsById[id].name.includes('Jackal');
+    const all = Object.keys(base.cardsById);
+    const heroes = all.filter((id) => base.cardsById[id].type === 'A' && !isJackal(id)).slice(0, 3);
+    const jackal = all.find((id) => base.cardsById[id].type === 'A' && isJackal(id))!;
+    const rest = base.deck.filter((id) => id !== spell && id !== jackal && !heroes.includes(id) && !isJackal(id));
+    // Deck end is the top: three non-Jackal Heroes on top, a Jackal deeper down.
+    const deck = [jackal, ...rest, ...heroes];
+    const store = createGameStore({ ...base, hand: [spell], deck, phase: 'battle', turn: 2 });
+    cast(store, spell);
+    const sc = store.getState().spellChoice!;
+    expect(sc.kind).toBe('revealHeroes');
+    expect([...sc.options].sort()).toEqual([...heroes].sort());
+    store.getState().resolveSpellChoice(heroes[0]);
+    vi.advanceTimersByTime(5000);
+    const s = store.getState();
+    expect(s.replen).toContain(heroes[0]);
+    expect(s.graveyard).toEqual(expect.arrayContaining([heroes[1], heroes[2]]));
+    expect(s.hand).toEqual([jackal]);
+    expect(s.replen).toHaveLength(2); // picked Hero + Disturb
+    vi.useRealTimers();
+  });
+
+  it('Team Contingency: send a Hero to the GY, then tutor a Hero of the same Allegiance', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const spell = 'card-ability-5';
+    const fodder = Object.values(base.cardsById).find((c) => c.type === 'A' && c.allegiance)!;
+    const same = base.deck.filter((id) => id !== fodder.id && base.cardsById[id].type === 'A' && base.cardsById[id].allegiance === fodder.allegiance);
+    expect(same.length).toBeGreaterThan(0);
+    const deck = base.deck.filter((id) => id !== spell && id !== fodder.id);
+    const top = [...deck].reverse().find((id) => same.includes(id))!;
+    const store = createGameStore({ ...base, hand: [spell, fodder.id], deck, phase: 'main' });
+    cast(store, spell);
+    expect(store.getState().spellChoice).toMatchObject({ kind: 'sendOwnHero', options: [fodder.id] });
+    store.getState().resolveSpellChoice(fodder.id);
+    vi.advanceTimersByTime(5000);
+    const s = store.getState();
+    expect(s.graveyard).toContain(fodder.id);
+    expect(s.hand).toContain(top);
+    expect(s.replen).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
+  describe('Alliance of Zero', () => {
+    const setup = () => {
+      const base = createInitialState();
+      const spell = 'card-ability-11';
+      const dictate = Object.values(base.cardsById).find((c) => c.type === 'A' && c.allegiance === 'Dictate')!.id;
+      const zero = Object.values(base.cardsById).find((c) => c.type === 'A' && c.name.includes('Zero') && c.id !== dictate)!.id;
+      const store = createGameStore({
+        ...base,
+        hand: [spell, zero],
+        deck: base.deck.filter((id) => id !== spell && id !== dictate && id !== zero),
+        graveyard: [dictate],
+        playerGySentTurn: { [dictate]: 2 },
+        phase: 'main',
+        turn: 3,
+      });
+      return { store, spell, dictate, zero };
+    };
+
+    it('recovers a Dictate Hero sent to the GY last turn, then sends a Zero from Hand', () => {
+      vi.useFakeTimers();
+      const { store, spell, dictate, zero } = setup();
+      cast(store, spell);
+      expect(store.getState().spellChoice).toMatchObject({ kind: 'recoverSentLastTurn', options: [dictate], optional: true });
+      store.getState().resolveSpellChoice(dictate);
+      expect(store.getState().spellChoice).toMatchObject({ kind: 'sendFromHand' });
+      store.getState().resolveSpellChoice(zero);
+      const s = store.getState();
+      expect(s.hand).toContain(dictate);
+      expect(s.hand).not.toContain(zero);
+      expect(s.graveyard).toContain(zero);
+      vi.useRealTimers();
+    });
+
+    it('declining the optional recovery fizzles the rest', () => {
+      vi.useFakeTimers();
+      const { store, spell, dictate, zero } = setup();
+      cast(store, spell);
+      store.getState().resolveSpellChoice(null);
+      const s = store.getState();
+      expect(s.spellChoice).toBeNull();
+      expect(s.graveyard).toContain(dictate);
+      expect(s.hand).toContain(zero);
+      vi.useRealTimers();
+    });
+  });
 });
 
 describe('tribute materials Set this turn', () => {

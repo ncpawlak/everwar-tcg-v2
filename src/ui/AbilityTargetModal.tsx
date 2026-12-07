@@ -231,39 +231,47 @@ export function SpellCostModal() {
 }
 
 /**
- * Mandatory pick for a paused B-card spell step (`spellChoice`): Snowmobile
- * Transport's revealed Hero, or Big Weapon Drop's ally Hero to equip.
+ * Pick for a paused B-card spell step (`spellChoice`), e.g. Snowmobile
+ * Transport's revealed Hero, Big Weapon Drop's ally, Disarm's enemy Weapon or
+ * Unfortunate Standoff's two Heroes. Optional steps can be declined.
  */
 export function SpellChoiceModal() {
   const sc = useGameStore((s) => s.spellChoice);
   const cardsById = useGameStore((s) => s.cardsById);
+  const opponentCards = useGameStore((s) => s.opponentCards);
   const resolve = useGameStore((s) => s.resolveSpellChoice);
   const [selected, setSelected] = useState<CardId | null>(null);
 
   useEffect(() => {
     setSelected(null);
-  }, [sc?.sourceCardId, sc?.stepIndex]);
+  }, [sc?.sourceCardId, sc?.stepIndex, sc?.kind]);
 
   if (!sc) return null;
+  const lookup = (id: CardId): Card | undefined => cardsById[id] ?? opponentCards[id];
   const source = cardsById[sc.sourceCardId];
-  const tiles = sc.options.map((id) => cardsById[id]).filter((c): c is Card => Boolean(c));
-  const selectedCard = selected ? cardsById[selected] ?? null : null;
-  const others = (sc.revealed ?? []).filter((id) => !sc.options.includes(id)).map((id) => cardsById[id]?.name);
-  const subtitle =
-    sc.kind === 'reveal'
-      ? `${sc.prompt}; the other revealed cards go to Replen.${others.length ? ` Also revealed: ${others.join(', ')}.` : ''}`
-      : `${sc.prompt}, then Confirm.`;
+  const tiles = sc.options.map(lookup).filter((c): c is Card => Boolean(c));
+  const selectedCard = selected ? lookup(selected) ?? null : null;
+  const isReveal = sc.kind === 'reveal' || sc.kind === 'revealHeroes';
+  const others = (sc.revealed ?? []).filter((id) => !sc.options.includes(id)).map((id) => lookup(id)?.name);
+  const subtitle = `${sc.prompt}.${others.length ? ` Also revealed: ${others.join(', ')}.` : ''}`;
 
   return (
     <TacticalPanel
-      kicker={sc.kind === 'reveal' ? 'Reveal' : 'Ability Choice'}
+      kicker={isReveal ? 'Reveal' : 'Ability Choice'}
       title={source?.name ?? 'Ability'}
       accent={TYPE_ACCENT.B}
       subtitle={subtitle}
       footer={
-        <TacButton disabled={!selected} onClick={() => selected && resolve(selected)}>
-          {sc.kind === 'reveal' ? 'Add to Hand' : 'Equip'}
-        </TacButton>
+        <>
+          {sc.optional && (
+            <TacButton variant="ghost" onClick={() => resolve(null)}>
+              Decline
+            </TacButton>
+          )}
+          <TacButton disabled={!selected} onClick={() => selected && resolve(selected)}>
+            {sc.button}
+          </TacButton>
+        </>
       }
     >
       <TileGrid columns={4}>

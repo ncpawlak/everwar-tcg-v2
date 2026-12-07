@@ -24,7 +24,7 @@ export interface DeckCardSelector {
 
 export type SpellStep =
   | { kind: 'draw'; count: number }
-  | { kind: 'tutor'; count: number; select: DeckCardSelector }
+  | { kind: 'tutor'; count: number; select: DeckCardSelector; sameAllegianceAsSent?: boolean }
   | { kind: 'disturb' }
   /** "Reveal the top N cards of your Deck. Add 1 <X> from among them to your
    *  Hand. Send the remaining cards to Replen." — the player picks. */
@@ -34,7 +34,23 @@ export type SpellStep =
   | { kind: 'requireAllyLostLastTurn'; select: DeckCardSelector }
   /** "Select 1 <X> Hero you control. Equip the top <Y> from your Deck to that
    *  Hero." — the player picks an unequipped matching ally. */
-  | { kind: 'equipAlly'; ally: DeckCardSelector; equip?: DeckCardSelector };
+  | { kind: 'equipAlly'; ally: DeckCardSelector; equip?: DeckCardSelector }
+  /** "Destroy 1 Weapon your opponent controls." — pick an enemy Equipment. */
+  | { kind: 'destroyEnemyEquip'; subType: string }
+  /** "Select 1 Hero you control and 1 enemy Hero of equal or lower Level.
+   *  Destroy both Heroes." — pick own, then enemy. */
+  | { kind: 'standoff'; destroyBoth?: boolean }
+  /** "Reveal the top N Heroes from your Deck. Send X to the GY and Y to
+   *  Replen." — the caster picks which go to Replen. */
+  | { kind: 'revealHeroes'; count: number; toGy?: number; toReplen?: number }
+  /** "Send 1 Hero from your Hand or field to the GY" — remembered as the
+   *  spell's sent card for "the same Allegiance". */
+  | { kind: 'sendOwnHero'; to: 'graveyard' | 'replen' }
+  /** "If a <X> Hero was sent to your GY last turn, you can add it to your
+   *  Hand" — optional; declining ends the spell. */
+  | { kind: 'recoverSentLastTurn'; select: DeckCardSelector }
+  /** "send a <X> Hero from your Hand to the GY" */
+  | { kind: 'sendFromHand'; select: DeckCardSelector; to: 'graveyard' | 'replen' };
 
 export interface SpellIR {
   /** Mandatory Hand cost paid first: the player picks the card. */
@@ -67,9 +83,50 @@ function heroSelector(desc: string): DeckCardSelector | null {
 }
 
 function parseClause(clause: string, first: boolean, ir: SpellIR): boolean {
-  const t = clause.trim();
+  const t = clause.trim().replace(/^Then,\s*/i, '');
   let m: RegExpMatchArray | null;
   const last = ir.steps[ir.steps.length - 1];
+  if ((m = t.match(/^If an? (.+?) Hero was sent to your GY last turn, you can add it to your Hand$/i))) {
+    const select = heroSelector(m[1]);
+    if (!select) return false;
+    ir.steps.push({ kind: 'recoverSentLastTurn', select });
+    return true;
+  }
+  if ((m = t.match(/^send an? (.+?) Hero from your Hand to (the GY|Replen)$/i))) {
+    const select = heroSelector(m[1]);
+    if (!select) return false;
+    ir.steps.push({ kind: 'sendFromHand', select, to: /GY/i.test(m[2]) ? 'graveyard' : 'replen' });
+    return true;
+  }
+  if ((m = t.match(/^Send 1 Hero from your Hand or field to (the GY|Replen)$/i))) {
+    ir.steps.push({ kind: 'sendOwnHero', to: /GY/i.test(m[1]) ? 'graveyard' : 'replen' });
+    return true;
+  }
+  if (ir.steps.some((st) => st.kind === 'sendOwnHero') && /^draw the top Hero from your Deck that is part of the same Allegiance$/i.test(t)) {
+    ir.steps.push({ kind: 'tutor', count: 1, select: { cardType: 'A' }, sameAllegianceAsSent: true });
+    return true;
+  }
+  if ((m = t.match(/^Destroy 1 (Weapon|Armor|Loadout) your opponent controls$/i))) {
+    ir.steps.push({ kind: 'destroyEnemyEquip', subType: m[1] });
+    return true;
+  }
+  if (/^Select 1 Hero you control and 1 enemy Hero of equal or lower Level$/i.test(t)) {
+    ir.steps.push({ kind: 'standoff' });
+    return true;
+  }
+  if (last?.kind === 'standoff' && !last.destroyBoth && /^Destroy both Heroes$/i.test(t)) {
+    last.destroyBoth = true;
+    return true;
+  }
+  if ((m = t.match(/^Reveal the top (\d+) Heroes from your Deck$/i))) {
+    ir.steps.push({ kind: 'revealHeroes', count: +m[1] });
+    return true;
+  }
+  if (last?.kind === 'revealHeroes' && last.toGy === undefined && (m = t.match(/^Send (\d+) to the GY and (\d+) to Replen$/i))) {
+    last.toGy = +m[1];
+    last.toReplen = +m[2];
+    return true;
+  }
   if ((m = t.match(/^If an? (.+?) Hero on your field was destroyed or eliminated last turn, (.+)$/i))) {
     const select = heroSelector(m[1]);
     if (!select) return false;
@@ -140,7 +197,17 @@ export function parseSpell(text: string | undefined): SpellIR | null {
     clauses.length > 0 &&
     clauses.every((c, i) => parseClause(c, i === 0, ir)) &&
     ir.steps.length > 0 &&
-    ir.steps.every((st) => (st.kind === 'reveal' ? st.pick && st.restTo : st.kind === 'equipAlly' ? st.equip : true));
+    ir.steps.every((st) =>
+      st.kind === 'reveal'
+        ? st.pick && st.restTo
+        : st.kind === 'equipAlly'
+          ? st.equip
+          : st.kind === 'standoff'
+            ? st.destroyBoth
+            : st.kind === 'revealHeroes'
+              ? st.toGy !== undefined
+              : true,
+    );
   const out = ok ? ir : null;
   cache.set(text, out);
   return out;
@@ -175,41 +242,4 @@ export function tutorPicks(
 export function spellCostOptions(ir: SpellIR, hand: readonly CardId[], lookup: Record<CardId, Card>): CardId[] {
   if (!ir.cost) return [];
   return hand.filter((id) => !ir.cost!.heroOnly || lookup[id]?.type === 'A');
-}
-
-/** What a side has available when deciding whether a spell can do anything. */
-export interface SpellContext {
-  deck: readonly CardId[];
-  /** Hand without the spell itself. */
-  hand: readonly CardId[];
-  lookup: Record<CardId, Card>;
-  /** Heroes on the caster's field with no Equipment. */
-  unequippedAllies: readonly Card[];
-  /** Did a caster Hero matching `sel` get destroyed/eliminated last turn? */
-  lostLastTurn: (sel: DeckCardSelector) => boolean;
-}
-
-/**
- * Can this spell actually be used right now? False when its cost can't be paid,
- * a condition fails, an "equip ally" step has no ally or Equipment, or no step
- * would do anything — such a card would just be wasted, so it can't be played.
- */
-export function spellUsable(ir: SpellIR, ctx: SpellContext): boolean {
-  if (ir.cost && spellCostOptions(ir, ctx.hand, ctx.lookup).length === 0) return false;
-  let effect = false;
-  for (const step of ir.steps) {
-    if (step.kind === 'requireAllyLostLastTurn') {
-      if (!ctx.lostLastTurn(step.select)) return false;
-    } else if (step.kind === 'equipAlly') {
-      const ally = ctx.unequippedAllies.some((c) => matchesDeckSelector(c, step.ally));
-      const equip = !!step.equip && tutorPicks(ctx.deck, ctx.lookup, step.equip, 1).length > 0;
-      if (!ally || !equip) return false;
-      effect = true;
-    } else if (step.kind === 'tutor') {
-      if (tutorPicks(ctx.deck, ctx.lookup, step.select, 1).length) effect = true;
-    } else if (step.kind === 'draw' || step.kind === 'reveal') {
-      if (ctx.deck.length) effect = true;
-    }
-  }
-  return effect;
 }

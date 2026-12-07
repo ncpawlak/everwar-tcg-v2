@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Card, CardId, CardType, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, Vec3 } from './types';
+import type { Card, CardId, CardType, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createInitialState, OPENING_HAND_SIZE } from './cardData';
 import { cardValue, cheapestHandCard, equipValue, heroValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
@@ -34,7 +34,9 @@ import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
 import { RULE, abilityCardUnusable, echoLeadPenalty, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, sideHeroes, wrongWindowNotice } from '../abilities/cardRules';
-import { matchesDeckSelector, parseSpell, spellCostOptions, tutorPicks, type DeckCardSelector, type SpellIR, type SpellStep } from '../abilities/spells';
+import { parseSpell, spellCostOptions, type SpellIR } from '../abilities/spells';
+import { beginStep, finishStep, type StepResult } from '../cards/spellEngine';
+import { cpuSpellPick, cpuSpellWorthIt } from '../cards/spellAI';
 import { onSetAbilities, onSetNeedsChoice, onSetChoiceOptions, dominationVictims } from '../abilities/onSet';
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
@@ -215,7 +217,8 @@ export interface GameActions {
   /** Pay a B card's Hand cost with `cardId`, then resolve the rest of the spell. */
   resolveSpellCost: (cardId: CardId) => void;
   /** Resolve the open `spellChoice` with the picked card and resume the spell. */
-  resolveSpellChoice: (cardId: CardId) => void;
+  /** Pick for the open spell choice; null declines an optional one. */
+  resolveSpellChoice: (cardId: CardId | null) => void;
   /** Multi-target pick for an activated ability (Heavy Suppression: up to 2). */
   chooseAbilityTargets: (cardIds: CardId[]) => void;
   /** Answer the open optional counter-threshold prompt (Devil Dog Reinforcement). */
@@ -1331,18 +1334,6 @@ export function createGameStore(
             : {},
         );
 
-      const oppTutor = (sel: DeckCardSelector, count: number) => {
-        const s = get();
-        const picks = tutorPicks(s.opponentDeck, s.opponentCards, sel, count);
-        if (picks.length) {
-          set({
-            opponentDeck: s.opponentDeck.filter((id) => !picks.includes(id)),
-            opponentHand: [...s.opponentHand, ...picks],
-          });
-        }
-        return picks.length;
-      };
-
       const oppSendFromHand = (id: CardId, to: 'graveyard' | 'replen') =>
         set((s) => ({
           opponentHand: s.opponentHand.filter((x) => x !== id),
@@ -1394,228 +1385,51 @@ export function createGameStore(
           };
         });
 
-      /** Did a CPU card matching `sel` reach its GY last turn? */
-      const oppLostLastTurn = (s: GameState, sel: DeckCardSelector) =>
-        s.opponentGraveyard.some(
-          (id) => (s.oppGySentTurn ?? {})[id] === s.turn - 1 && matchesDeckSelector(s.opponentCards[id], sel),
-        );
-
-      /** Best unequipped CPU ally + top matching Deck Equipment for "equip ally". */
-      const oppEquipAllyTarget = (s: GameState, step: Extract<SpellStep, { kind: 'equipAlly' }>) => {
-        const eqId = step.equip ? tutorPicks(s.opponentDeck, s.opponentCards, step.equip, 1)[0] : undefined;
-        if (!eqId) return null;
-        const allies = OPP_SLOT_IDS.filter((o) => {
-          const id = s.opponentBoard[o];
-          return !!id && !s.opponentCBoard[`OC${o[1]}` as OppCSlotId] && matchesDeckSelector(s.opponentCards[id], step.ally);
-        });
-        if (!allies.length) return null;
-        const o = allies.reduce((a, b) =>
-          heroValue(s.opponentCards[s.opponentBoard[b]!]) > heroValue(s.opponentCards[s.opponentBoard[a]!]) ? b : a,
-        );
-        return { o, eqId };
-      };
-
       /** One visible step of a CPU spell; returning false fizzles the rest. */
       type OppFx = () => boolean | void;
 
-      /** A parsed B-card spell for the CPU as sequenced steps, with the CPU
-       *  making every pick: the most valuable revealed card, its best ally. */
-      const oppSpellFx = (ir: SpellIR): OppFx[] =>
-        ir.steps.map((step): OppFx => () => {
-          if (step.kind === 'draw') {
-            for (let i = 0; i < step.count; i++) drawOpponentCard();
-          } else if (step.kind === 'disturb') oppDisturb();
-          else if (step.kind === 'tutor') oppTutor(step.select, step.count);
-          else if (step.kind === 'requireAllyLostLastTurn') {
-            return oppLostLastTurn(get(), step.select);
-          } else if (step.kind === 'reveal') {
-            const s = get();
-            const n = Math.min(step.count, s.opponentDeck.length);
-            if (n === 0) return;
-            const revealed = s.opponentDeck.slice(s.opponentDeck.length - n);
-            const matches = step.pick ? revealed.filter((id) => matchesDeckSelector(s.opponentCards[id], step.pick!)) : [];
-            const keep = matches.length
-              ? matches.reduce((a, b) => (cardValue(s.opponentCards[b]) > cardValue(s.opponentCards[a]) ? b : a))
-              : null;
-            const rest = revealed.filter((id) => id !== keep);
-            set({
-              opponentDeck: s.opponentDeck.slice(0, s.opponentDeck.length - n),
-              opponentHand: keep ? [...s.opponentHand, keep] : s.opponentHand,
-              ...(step.restTo === 'graveyard'
-                ? { opponentGraveyard: [...s.opponentGraveyard, ...rest] }
-                : { opponentReplen: [...s.opponentReplen, ...rest] }),
-            });
-          } else if (step.kind === 'equipAlly') {
-            const s = get();
-            const t = oppEquipAllyTarget(s, step);
-            if (!t) return false;
-            set({
-              opponentDeck: s.opponentDeck.filter((id) => id !== t.eqId),
-              opponentCBoard: { ...s.opponentCBoard, [`OC${t.o[1]}`]: t.eqId },
-            });
-          }
-        });
-
-      /** Would this spell actually gain the CPU something right now? */
-      const oppSpellUseful = (ir: SpellIR, s: GameState) => {
-        let gain = false;
-        for (const step of ir.steps) {
-          if (step.kind === 'requireAllyLostLastTurn' && !oppLostLastTurn(s, step.select)) return false;
-          if (step.kind === 'draw' && s.opponentDeck.length) gain = true;
-          if (step.kind === 'reveal' && s.opponentDeck.length) gain = true;
-          if (step.kind === 'tutor' && tutorPicks(s.opponentDeck, s.opponentCards, step.select, 1).length) gain = true;
-          if (step.kind === 'equipAlly' && oppEquipAllyTarget(s, step)) gain = true;
-        }
-        return gain;
-      };
-
       /**
        * Decide whether the CPU can (and on Normal/Hard, should) cast B-card
-       * `cardId` in this window. Returns the effect to run once the card's reveal
-       * lands, or null. Main-timed (and Cont.) cards cast in Main, Battle-timed
-       * ones in Battle before attacks are declared. Spells the generic parser
-       * understands resolve through it; the Dictate-only Battle/field spells have
-       * their own handlers.
+       * `cardId` in this window. Returns the effect steps to run once the card's
+       * reveal lands, or null. Main-timed (and Cont.) cards cast in Main,
+       * Battle-timed ones in Battle before attacks are declared. Every spell
+       * resolves through the shared engine (`src/cards/spellEngine.ts`), the same
+       * code the player's casts use, with the CPU making each pick.
        */
       const planOppSpell = (cardId: CardId, window: 'main' | 'battle'): OppFx[] | null => {
         const s = get();
         const card = s.opponentCards[cardId];
         if (!card || card.type !== 'B') return null;
         if (playWindow(card) !== window) return null;
-        const d = cpuDifficulty();
-        const pick = <T,>(xs: T[], value: (x: T) => number): T =>
-          d === 'easy'
-            ? xs[Math.floor(Math.random() * xs.length)]
-            : xs.reduce((a, b) => (value(b) > value(a) ? b : a));
-        const heroAt = (a: SlotId) => {
-          const id = s.board[a];
-          return id ? s.cardsById[id] : undefined;
-        };
-
-        if (card.name === 'Disarm') {
-          const weapons = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).flatMap((a) => {
-            const c = linkedCSlot(a);
-            const id = s.board[c];
-            return id && s.cardsById[id]?.subType === 'Weapon' ? [{ a, c, id }] : [];
-          });
-          if (!weapons.length) return null;
-          const w = pick(weapons, (x) => heroValue(heroAt(x.a)) + equipValue(s.cardsById[x.id]));
-          return [() => {
-            const st = get();
-            if (st.board[w.c] !== w.id) return;
-            set({
-              board: { ...st.board, [w.c]: null },
-              graveyard: [...st.graveyard, w.id],
-              notice: makeNotice(`Disarm destroyed your ${st.cardsById[w.id]?.name ?? 'Weapon'}`),
-            });
-          }];
-        }
-
-        if (card.name === 'Unfortunate Standoff') {
-          const pairs: { o: OppSlotId; a: SlotId; gain: number }[] = [];
-          for (const o of OPP_SLOT_IDS) {
-            const own = s.opponentBoard[o] ? s.opponentCards[s.opponentBoard[o]!] : undefined;
-            if (!own) continue;
-            for (const a of ['A1', 'A2', 'A3', 'A4'] as SlotId[]) {
-              const enemy = heroAt(a);
-              if (!enemy || (enemy.level ?? 1) > (own.level ?? 1)) continue;
-              pairs.push({ o, a, gain: heroValue(enemy) - heroValue(own) });
-            }
-          }
-          if (!pairs.length) return null;
-          const best = pick(pairs, (x) => x.gain);
-          if (d === 'hard' ? best.gain <= 0 : d === 'normal' ? best.gain < -5 : false) return null;
-          return [() => {
-            const st = get();
-            const ownId = st.opponentBoard[best.o];
-            const enemyId = st.board[best.a];
-            if (!ownId || !enemyId) return;
-            destroyPlayerHero(best.a);
-            destroyOppHero(best.o);
-            set({
-              notice: makeNotice(
-                `Unfortunate Standoff destroyed ${st.cardsById[enemyId]?.name} and ${st.opponentCards[ownId]?.name}`,
-              ),
-            });
-          }];
-        }
-
-        if (card.name === 'Ruined Patrol') {
-          const jackal: DeckCardSelector = { cardType: 'A', family: 'Jackal' };
-          if (d !== 'easy' && !tutorPicks(s.opponentDeck, s.opponentCards, jackal, 1).length) return null;
-          return [() => {
-            const st = get();
-            const heroes: CardId[] = [];
-            for (let i = st.opponentDeck.length - 1; i >= 0 && heroes.length < 3; i--) {
-              if (st.opponentCards[st.opponentDeck[i]]?.type === 'A') heroes.push(st.opponentDeck[i]);
-            }
-            // Reveal the top 3 Heroes: the best goes to Replen (back into the Deck
-            // at End), the other two to the GY.
-            const keep = heroes.length
-              ? heroes.reduce((a, b) => (heroValue(st.opponentCards[b]) > heroValue(st.opponentCards[a]) ? b : a))
-              : null;
-            set({
-              opponentDeck: st.opponentDeck.filter((id) => !heroes.includes(id)),
-              opponentGraveyard: [...st.opponentGraveyard, ...heroes.filter((id) => id !== keep)],
-              opponentReplen: keep ? [...st.opponentReplen, keep] : st.opponentReplen,
-            });
-          }, () => {
-            oppTutor(jackal, 1);
-          }, oppDisturb];
-        }
-
-        if (card.name === 'Team Contingency') {
-          const fodder = cheapestHandCard(s, cardId, (c) => c.type === 'A');
-          if (!fodder) return null;
-          const sel: DeckCardSelector = { cardType: 'A', allegiance: s.opponentCards[fodder]?.allegiance };
-          if (!tutorPicks(s.opponentDeck, s.opponentCards, sel, 1).length) return null;
-          return [() => {
-            if (!get().opponentHand.includes(fodder)) return false;
-            oppSendFromHand(fodder, 'graveyard');
-          }, () => {
-            oppTutor(sel, 1);
-          }, oppDisturb];
-        }
-
-        if (card.name === 'Alliance of Zero') {
-          const lastTurn = s.opponentGraveyard.filter((id) => {
-            const c = s.opponentCards[id];
-            return c?.type === 'A' && c.allegiance === 'Dictate' && (s.oppGySentTurn ?? {})[id] === s.turn - 1;
-          });
-          const zero = s.opponentHand.filter(
-            (id) => id !== cardId && s.opponentCards[id]?.type === 'A' && s.opponentCards[id].name.includes('Zero'),
-          );
-          if (!lastTurn.length || !zero.length) return null;
-          const back = pick(lastTurn, (id) => heroValue(s.opponentCards[id]));
-          const send = zero.reduce((a, b) => (heroValue(s.opponentCards[b]) < heroValue(s.opponentCards[a]) ? b : a));
-          if (d !== 'easy' && heroValue(s.opponentCards[back]) <= heroValue(s.opponentCards[send])) return null;
-          return [() => {
-            const st = get();
-            if (!st.opponentGraveyard.includes(back) || !st.opponentHand.includes(send)) return false;
-            set({
-              opponentGraveyard: [...st.opponentGraveyard.filter((id) => id !== back), send],
-              opponentHand: [...st.opponentHand.filter((id) => id !== send), back],
-            });
-          }];
-        }
-
         const ir = parseSpell(card.effect);
         if (!ir) return null;
         // Never waste a card that would do nothing (any difficulty).
         if (abilityCardUnusable(s, card, 'opponent')) return null;
+        const d = cpuDifficulty();
+        if (!cpuSpellWorthIt(s, 'opponent', ir, cardId, d)) return null;
         let costPick: CardId | null = null;
         if (ir.cost) {
           costPick = cheapestHandCard(s, cardId, (c) => !ir.cost!.heroOnly || c.type === 'A');
           if (!costPick) return null;
         }
-        if (d !== 'easy' && !oppSpellUseful(ir, s)) return null;
         const pay: OppFx[] = costPick
           ? [() => {
               if (!get().opponentHand.includes(costPick!)) return false;
               oppSendFromHand(costPick!, ir.cost!.to);
             }]
           : [];
-        return [...pay, ...oppSpellFx(ir)];
+        let memo: SpellMemo = {};
+        const steps = ir.steps.map((step): OppFx => () => {
+          let r = beginStep(get(), 'opponent', step, memo);
+          for (;;) {
+            memo = r.memo;
+            set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${card.name} ${r.log}`) } : {}) });
+            if (r.fizzle) return false;
+            if (!r.choice) return;
+            r = finishStep(get(), 'opponent', step, cpuSpellPick(get(), 'opponent', r.choice, d, ir), memo);
+          }
+        });
+        return [...pay, ...steps];
       };
 
       /** Cast the first B-card the CPU wants this window into an open OB slot:
@@ -2339,61 +2153,31 @@ export function createGameStore(
      *  just-sent Hero whose ability triggers for that pile. Only prompts on the
      *  player's turn (a player choice) and never stacks over an open prompt or a
      *  card that has since left the pile. */
+    /** Apply one engine step result for the player; false when the spell stops. */
+    const applyPlayerStep = (r: StepResult, cardId: CardId) => {
+      const text = r.log ? `${get().cardsById[cardId]?.name ?? 'Ability'} ${r.log}` : r.notice;
+      set({ ...r.patch, ...(text ? { notice: makeNotice(text) } : {}) });
+      if (r.sent) scheduleOnSentPrompt(r.sent.ids, r.sent.to);
+      return !r.fizzle;
+    };
+
     /** Resolve a parsed B-card spell's steps in order from `from` (cost already
-     *  paid). A step needing a pick pauses on `spellChoice`; `resolveSpellChoice`
-     *  resumes at the next step. A failed condition / no legal target fizzles. */
-    const runSpellSteps = (ir: SpellIR, cardId: CardId, from = 0) => {
+     *  paid) through the shared spell engine. A step needing a pick pauses on
+     *  `spellChoice`; `resolveSpellChoice` resumes at the next step. A failed
+     *  condition / no legal target fizzles. */
+    const runSpellSteps = (ir: SpellIR, cardId: CardId, from = 0, memo: SpellMemo = {}) => {
       for (let i = from; i < ir.steps.length; i++) {
         const step = ir.steps[i];
-        if (step.kind === 'draw') drawStaggered(step.count);
-        else if (step.kind === 'disturb') get().disturbDeck();
-        else if (step.kind === 'requireAllyLostLastTurn') {
-          const s = get();
-          const lost = s.playerHeroLosses.some(
-            (l) => l.turn === s.turn - 1 && matchesDeckSelector(s.cardsById[l.cardId], step.select),
-          );
-          if (!lost) return;
-        } else if (step.kind === 'reveal') {
-          const s = get();
-          const n = Math.min(step.count, s.deck.length);
-          if (n === 0) continue;
-          // The deck end is the top; list the revealed cards top-first.
-          const revealed = s.deck.slice(s.deck.length - n).reverse();
-          const deck = s.deck.slice(0, s.deck.length - n);
-          const options = revealed.filter((id) => matchesDeckSelector(s.cardsById[id], step.pick!));
-          if (options.length === 0) {
-            set({ notice: makeNotice('No applicable cards revealed') });
-            set(step.restTo === 'graveyard'
-              ? { deck, graveyard: [...s.graveyard, ...revealed] }
-              : { deck, replen: [...s.replen, ...revealed] });
-            continue;
-          }
-          set({
-            deck,
-            spellChoice: { sourceCardId: cardId, stepIndex: i, kind: 'reveal', prompt: 'Add 1 revealed card to your Hand', options, revealed },
-          });
+        if (step.kind === 'draw') {
+          drawStaggered(step.count);
+          continue;
+        }
+        const r = beginStep(get(), 'player', step, memo);
+        if (!applyPlayerStep(r, cardId)) return;
+        memo = r.memo;
+        if (r.choice) {
+          set({ spellChoice: { sourceCardId: cardId, stepIndex: i, ...r.choice, memo } });
           return;
-        } else if (step.kind === 'equipAlly') {
-          const s = get();
-          const hasEquip = s.deck.some((id) => matchesDeckSelector(s.cardsById[id], step.equip!));
-          const options = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).flatMap((slot) => {
-            const id = s.board[slot];
-            return id && !s.board[linkedCSlot(slot)] && matchesDeckSelector(s.cardsById[id], step.ally) ? [id] : [];
-          });
-          if (!hasEquip || options.length === 0) {
-            set({ notice: makeNotice('No applicable cards available') });
-            return;
-          }
-          set({ spellChoice: { sourceCardId: cardId, stepIndex: i, kind: 'equipAlly', prompt: 'Select 1 Hero to equip', options } });
-          return;
-        } else {
-          const s = get();
-          const picks = tutorPicks(s.deck, s.cardsById, step.select, step.count);
-          if (picks.length === 0) {
-            set({ notice: makeNotice('No applicable cards available') });
-            continue;
-          }
-          set({ deck: s.deck.filter((id) => !picks.includes(id)), hand: [...s.hand, ...picks] });
         }
       }
     };
@@ -2789,38 +2573,19 @@ export function createGameStore(
     resolveSpellChoice: (pick) => {
       const s = get();
       const sc = s.spellChoice;
-      if (!sc || !sc.options.includes(pick)) return;
+      if (!sc) return;
+      if (pick === null ? !sc.optional : !sc.options.includes(pick)) return;
       const ir = parseSpell(s.cardsById[sc.sourceCardId]?.effect);
       const step = ir?.steps[sc.stepIndex];
-      if (!ir || !step) {
-        set({ spellChoice: null });
+      set({ spellChoice: null });
+      if (!ir || !step) return;
+      const r = finishStep(get(), 'player', step, pick, sc.memo ?? {});
+      if (!applyPlayerStep(r, sc.sourceCardId)) return;
+      if (r.choice) {
+        set({ spellChoice: { sourceCardId: sc.sourceCardId, stepIndex: sc.stepIndex, ...r.choice, memo: r.memo } });
         return;
       }
-      if (step.kind === 'reveal') {
-        const rest = (sc.revealed ?? []).filter((id) => id !== pick);
-        set(step.restTo === 'graveyard'
-          ? { spellChoice: null, hand: [...s.hand, pick], graveyard: [...s.graveyard, ...rest] }
-          : { spellChoice: null, hand: [...s.hand, pick], replen: [...s.replen, ...rest] });
-      } else if (step.kind === 'equipAlly') {
-        const slot = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).find((a) => s.board[a] === pick);
-        const cSlot = slot && linkedCSlot(slot);
-        let idx = -1;
-        for (let i = s.deck.length - 1; i >= 0; i--) {
-          if (matchesDeckSelector(s.cardsById[s.deck[i]], step.equip!)) {
-            idx = i;
-            break;
-          }
-        }
-        if (!cSlot || s.board[cSlot] || idx < 0) {
-          set({ spellChoice: null, ...(idx < 0 ? { notice: makeNotice('No applicable cards available') } : {}) });
-          return;
-        }
-        const eqId = s.deck[idx];
-        set({ spellChoice: null, deck: s.deck.filter((_, i) => i !== idx), board: { ...s.board, [cSlot]: eqId } });
-      } else {
-        set({ spellChoice: null });
-      }
-      runSpellSteps(ir, sc.sourceCardId, sc.stepIndex + 1);
+      runSpellSteps(ir, sc.sourceCardId, sc.stepIndex + 1, r.memo);
     },
 
     resolveAbilityPrompt: (accept) => {
@@ -3312,21 +3077,28 @@ function trackOppGraveyard(store: StoreApi<GameStore>) {
       ).length;
       if (down) store.setState({ enemyDownThisTurn: store.getState().enemyDownThisTurn + down });
     }
-    if (s.opponentGraveyard === prev.opponentGraveyard) return;
-    const before = new Set(prev.opponentGraveyard);
-    const inGy = new Set(s.opponentGraveyard);
-    const next: Record<CardId, number> = {};
-    let changed = false;
-    for (const [id, turn] of Object.entries(s.oppGySentTurn ?? {})) {
-      if (inGy.has(id)) next[id] = turn;
-      else changed = true;
-    }
-    for (const id of s.opponentGraveyard) {
-      if (!before.has(id)) {
-        next[id] = s.turn;
-        changed = true;
+    const stamp = (gy: CardId[], prevGy: CardId[], turns: Record<CardId, number> | undefined) => {
+      if (gy === prevGy) return null;
+      const before = new Set(prevGy);
+      const inGy = new Set(gy);
+      const next: Record<CardId, number> = {};
+      let changed = false;
+      for (const [id, turn] of Object.entries(turns ?? {})) {
+        if (inGy.has(id)) next[id] = turn;
+        else changed = true;
       }
+      for (const id of gy) {
+        if (!before.has(id)) {
+          next[id] = s.turn;
+          changed = true;
+        }
+      }
+      return changed ? next : null;
+    };
+    const opp = stamp(s.opponentGraveyard, prev.opponentGraveyard, s.oppGySentTurn);
+    const mine = stamp(s.graveyard, prev.graveyard, s.playerGySentTurn);
+    if (opp || mine) {
+      store.setState({ ...(opp ? { oppGySentTurn: opp } : {}), ...(mine ? { playerGySentTurn: mine } : {}) });
     }
-    if (changed) store.setState({ oppGySentTurn: next });
   });
 }

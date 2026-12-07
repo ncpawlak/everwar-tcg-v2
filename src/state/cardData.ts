@@ -473,6 +473,7 @@ export function createInitialState(rand: () => number = Math.random): GameState 
     difficulty: null,
     mulligan: null,
     oppGySentTurn: {},
+    playerGySentTurn: {},
     abilityPrompt: null,
     combatPrompt: null,
     pendingCombatQueue: null,

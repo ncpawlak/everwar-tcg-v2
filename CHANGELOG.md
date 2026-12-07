@@ -20,6 +20,32 @@
 
 ## [Unreleased]
 
+## [0.10.0] — Shared card library: one spell engine for both sides
+
+#### Added
+- **Shared spell engine** (`src/cards/spellEngine.ts`). Every parsed B-card spell resolves through the same code for the player and the CPU, so a card behaves the same whichever side owns it. Side-agnostic state access lives in `src/cards/sideView.ts`; the CPU's picks and its "is this worth casting" check live in `src/cards/spellAI.ts`.
+- **Newly parsed spells:**
+  - Disarm
+  - Unfortunate Standoff
+  - Ruined Patrol
+  - Team Contingency
+  - Alliance of Zero
+
+  The player can now cast all five; previously only the CPU had hand-coded versions. Alliance of Zero's recovery is optional (Decline).
+- `playerGySentTurn`: the turn each card reached the player's GY, matching `oppGySentTurn`, for "sent to your GY last turn" checks.
+- Tests:
+  - player-side spell tests for the five spells above
+  - a check that every library card parses, except an explicit list of unimplemented ones
+
+#### Changed
+- Removed the CPU's per-card spell handlers (`oppSpellFx` and its named branches). `planOppSpell` now plays each engine step as one visible effect beat.
+- `abilityCardUnusable` uses the engine's side-aware `spellUsable`.
+- `SpellChoiceModal`:
+  - The confirm button text comes from the spell step.
+  - It can show enemy cards.
+  - Optional steps get a Decline button.
+- `resolveSpellChoice` accepts `null` to decline an optional step.
+
 ## [0.9.2] — Battle-phase timing, Equipment placement, test cleanup
 
 #### Added
