@@ -57,6 +57,19 @@ describe('card rules', () => {
     expect(legalTargets({ ...st, oppForcedTarget: { cardId: bison.id, turn: 4 } }, 'opponent')).toEqual(['O2', 'O3']);
   });
 
+  it('Ballistic Soak hides other Zero Heroes but never a Shield of Zero, even with two Shields out', () => {
+    const s = createInitialState();
+    const shield = theirs(s, 'Shield of Zero');
+    const shield2: Card = { ...shield, id: `${shield.id}-c2` };
+    const head = theirs(s, 'Zero-Head');
+    const st: GameState = {
+      ...s,
+      opponentCards: { ...s.opponentCards, [shield2.id]: shield2 },
+      opponentBoard: { ...s.opponentBoard, O1: shield.id, O2: shield2.id, O3: head.id },
+    };
+    expect(legalTargets(st, 'opponent')).toEqual(['O1', 'O2']);
+  });
+
   it('Disconnected Comms allows 1 Ability Card per turn; Comm Jam bans Continuous ones', () => {
     const s = createInitialState();
     const spell = firstOther(s.cardsById, (c) => c.type === 'B' && !c.continuous, []);

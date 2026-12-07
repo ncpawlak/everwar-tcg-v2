@@ -42,6 +42,7 @@ export function matchesSelector(card: Card, sel: HeroSelector, relation: 'ally' 
   if (sel.side !== relation) return false;
   if (sel.self && card.id !== sourceId) return false;
   if (sel.excludeSelf && card.id === sourceId) return false;
+  if (sel.excludeName && card.name === sel.excludeName) return false;
   if (sel.family && !card.name.includes(sel.family)) return false;
   if (sel.allegiance && card.allegiance !== sel.allegiance) return false;
   if (sel.subType && card.subType !== sel.subType) return false;

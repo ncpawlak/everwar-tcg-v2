@@ -71,8 +71,10 @@ const SELECTOR_RE = new RegExp(
  * "another Coalition Hero", "this Hero", ""Drone Scout"") into a selector.
  */
 export function parseSelector(phrase: string): HeroSelector | null {
-  const p = phrase.trim();
+  let p = phrase.trim();
   if (/^this Hero$/i.test(p)) return { side: 'ally', self: true };
+  const except = p.match(/^(.+?)\s+other than "([^"]+)"$/i);
+  if (except) p = except[1];
   const m = p.match(SELECTOR_RE);
   if (!m) return null;
   const [, quant, enemy, family, allegiance, subType, heroWord] = m;
@@ -80,6 +82,7 @@ export function parseSelector(phrase: string): HeroSelector | null {
   if (!heroWord && !family) return null;
   const sel: HeroSelector = { side: enemy ? 'enemy' : 'ally' };
   if (quant && /^(other|another)$/i.test(quant)) sel.excludeSelf = true;
+  if (except) sel.excludeName = except[2];
   // A quoted allegiance ("Dictate") names the allegiance, not a card-name family.
   if (family && new RegExp(`^(${ALLEGIANCES})$`, 'i').test(family) && !allegiance) sel.allegiance = family;
   else if (family) sel.family = family;
