@@ -445,16 +445,18 @@ export interface GameState {
   oppForcedTarget: { cardId: CardId; turn: number } | null;
   /** Player attackers striking the target column's Weapon (Disruptive Precision). */
   weaponStrikes: Partial<Record<SlotId, true>>;
+  /** CPU attackers striking the target column's Weapon (Disruptive Precision). */
+  oppWeaponStrikes: Partial<Record<OppSlotId, true>>;
   /** CPU-turn stat buffs on CPU Heroes; cleared at the CPU's End. */
   oppTurnStatBuffs: Record<CardId, Partial<Record<StatKey, number>>>;
   /** Ability (B) cards the player played this turn (Disconnected Comms). */
   abilityCardsPlayed: number;
   /** Equipment whose one-time return-to-Hand already fired (Wingman). */
   wingmanUsed: Record<CardId, true>;
-  /** CPU Heroes eliminated/destroyed during the current player turn (Scavenge). */
+  /** Enemy Heroes eliminated/destroyed during the current turn, from the active side's view (Scavenge). */
   enemyDownThisTurn: number;
-  /** CPU Heroes whose next attack is pinned to a player Hero this turn (Moonrise). */
-  oppPinnedTargets: Record<CardId, CardId>;
+  /** Heroes (either side) whose bonus attack is pinned to an enemy Hero this turn (Moonrise). */
+  pinnedTargets: Record<CardId, CardId>;
   /** A B-card spell paused on a pick (reveal / equip target), or null. */
   spellChoice: SpellChoice | null;
   /** Player Heroes destroyed/eliminated on the field, with the turn it happened

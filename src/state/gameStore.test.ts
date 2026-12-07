@@ -1526,6 +1526,29 @@ describe('P8 activated abilities (self stat-buff, discard cost, end-of-turn)', (
   });
 });
 
+describe('Moonrise Ambush pin (player)', () => {
+  it('a pinned bonus attack must go at Daybreak\'s target', () => {
+    const base = createInitialState();
+    const mid = Object.values(base.cardsById).find((c) => c.name === 'Midnight Marksman')!;
+    const [t1, t2] = Object.values(base.opponentCards).filter((c) => c.type === 'A' && !c.abilities?.length).slice(0, 2);
+    const store = createGameStore({
+      ...base,
+      phase: 'battle',
+      board: { ...base.board, A1: mid.id },
+      opponentBoard: { ...base.opponentBoard, O1: t1.id, O2: t2.id },
+      attacksMade: { [mid.id]: 1 },
+      bonusAttacks: { [mid.id]: 1 },
+      pinnedTargets: { [mid.id]: t2.id },
+    });
+    store.getState().aimAttack('A1');
+    store.getState().assignTarget('O1');
+    expect(store.getState().attackTargets.A1).toBeUndefined();
+    expect(store.getState().notice?.text).toMatch(/Moonrise Ambush/);
+    store.getState().assignTarget('O2');
+    expect(store.getState().attackTargets.A1).toBe('O2');
+  });
+});
+
 describe('Activated abilities through the shared engine (player)', () => {
   const KING = 'card-hero-48'; // By Any Means
   const KILLSWITCH = 'card-hero-58'; // Dictate Call-In

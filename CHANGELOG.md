@@ -20,6 +20,16 @@
 
 ## [Unreleased]
 
+## [0.10.3] — Side-agnostic combat hooks
+
+#### Added
+- `src/cards/combatHooks.ts`: one set of combat / passive rules for both sides.
+- The CPU now uses Pink Mist, Whiteout, Disruptive Precision (strikes a Weapon when its hit can't eliminate; Normal/Hard), Scavenge The Dead and Wingman.
+- The player now gets Moonrise Ambush (the pinned bonus attack must go at Daybreak's target), Make An Example, Overpower, and Unnerving Survival (yes/no prompt).
+
+#### Changed
+- Both attack paths share the same on-hit riders (Whisper, Whiteout, Pink Mist, Make An Example, Anvil).
+- `oppPinnedTargets` renamed to `pinnedTargets` (either side).
 ## [0.10.2] — Shared activation engine
 
 #### Added

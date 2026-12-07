@@ -29,12 +29,29 @@ import {
   needsTarget,
   targetOptions,
 } from '../cards/activationEngine';
+import {
+  applyHitRiders,
+  canStrikeWeaponFor,
+  cardOf,
+  cpuPrefersWeaponStrike,
+  enemyHeroesDowned,
+  hitRiderPatch,
+  moonriseGrant,
+  newHitRiderAcc,
+  overpowerPatch,
+  pinnedTarget,
+  scavengeDraws,
+  unnervingCandidate,
+  unnervingSlot,
+  unnervingTag,
+  wingmanReturns,
+} from '../cards/combatHooks';
 import { cpuActivationPlan } from '../cards/activationAI';
 import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
-import { RULE, abilityCardUnusable, echoLeadPenalty, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, sideHeroes, wrongWindowNotice } from '../abilities/cardRules';
+import { abilityCardUnusable, echoLeadPenalty, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
 import { parseSpell, spellCostOptions, type SpellIR } from '../abilities/spells';
 import { beginStep, finishStep, type StepResult } from '../cards/spellEngine';
 import { cpuSpellPick, cpuSpellWorthIt } from '../cards/spellAI';
@@ -405,7 +422,8 @@ export function createGameStore(
         const s = get();
         // A B card's on-play ability resolves once its showcase finishes.
         const ability = cardType === 'B' ? s.cardsById[cardId]?.ability : undefined;
-        if (cardType === 'B') set({ abilityCardsPlayed: s.abilityCardsPlayed + 1 });
+        // Overpower: each Ability Card activated gives +30 ACC this turn.
+        if (cardType === 'B') set((st) => ({ abilityCardsPlayed: s.abilityCardsPlayed + 1, ...overpowerPatch(st, 'player') }));
         set({
           hand: s.hand.filter((id) => id !== cardId),
           board: { ...s.board, [slotId]: cardId },
@@ -465,14 +483,12 @@ export function createGameStore(
         });
         // Scavenge The Dead (Ogre): draw 1 per enemy Hero eliminated/destroyed this turn, max 2.
         {
-          const s = get();
-          const ogre = sideHeroes(s, 'player').find((h) => RULE.scavenge(h.card));
-          const n = Math.min(2, s.enemyDownThisTurn, s.deck.length);
-          if (ogre && n > 0) {
-            set({ notice: makeNotice(`Scavenge The Dead — draw ${n}`) });
-            set({ abilityShowcase: { cardId: ogre.id, abilityName: 'Scavenge The Dead' } });
-            scheduleShowcaseClear(ogre.id);
-            drawStaggered(n);
+          const sc = scavengeDraws(get(), 'player');
+          if (sc) {
+            set({ notice: makeNotice(`Scavenge The Dead — draw ${sc.n}`) });
+            set({ abilityShowcase: { cardId: sc.heroId, abilityName: 'Scavenge The Dead' } });
+            scheduleShowcaseClear(sc.heroId);
+            drawStaggered(sc.n);
           }
           set({ enemyDownThisTurn: 0 });
         }
@@ -621,28 +637,23 @@ export function createGameStore(
           }
 
           // On-hit riders shared by every damage path below.
-          const extra: Partial<GameState> = {};
+          let extra: Partial<GameState> = {};
           const onHit = (hpDamage: number, killed: boolean) => {
-            if (!srcId) return;
-            const nextTurn = s.turn + 1;
-            const untargetableTurn = { ...s.untargetableTurn };
-            if (RULE.hitStealth(eqCard)) untargetableTurn[srcId] = nextTurn;
-            if (hpDamage > 0 && RULE.whiteout(srcCard) && eqCard?.subType === 'Weapon' && eqCard.weaponClass === 'Precision') {
-              untargetableTurn[srcId] = nextTurn;
-            }
-            extra.untargetableTurn = untargetableTurn;
-            const used = s.usedActivatedAbilities[srcId] ?? [];
-            if (hpDamage > 0 && result.outcome === 'crit' && RULE.pinkMist(srcCard) && !used.includes('Pink Mist')) {
-              extra.bonusAttacks = { ...s.bonusAttacks, [srcId]: (s.bonusAttacks[srcId] ?? 0) + 1 };
-              extra.usedActivatedAbilities = { ...s.usedActivatedAbilities, [srcId]: [...used, 'Pink Mist'] };
-              extra.notice = makeNotice(`Pink Mist: ${srcCard?.name} can make 1 additional attack`);
-            }
-            if (killed && RULE.eliminateDiscard(eqCard) && s.opponentHand.length) {
-              const lost = s.opponentHand[Math.floor(Math.random() * s.opponentHand.length)];
-              extra.opponentHand = s.opponentHand.filter((id) => id !== lost);
-              extra.opponentGraveyard = [...s.opponentGraveyard, lost];
-              extra.notice = makeNotice(`${eqCard?.name}: opponent discards ${s.opponentCards[lost]?.name ?? 'a card'}`);
-            }
+            if (!srcId || result.outcome === 'miss') return;
+            const acc = newHitRiderAcc(s);
+            applyHitRiders(s, acc, {
+              attackerId: srcId,
+              atkCard: srcCard,
+              atkEq: eqCard,
+              targetId: oppId,
+              outcome: result.outcome,
+              hpDamage,
+              killed,
+            });
+            const before = s.opponentHand.length;
+            extra = hitRiderPatch(s, acc, 'opponent');
+            if (extra.opponentHand && extra.opponentHand.length < before) acc.notices.push(`${eqCard?.name}: opponent discards a card`);
+            if (acc.notices.length) extra.notice = makeNotice(acc.notices[acc.notices.length - 1]);
           };
 
           // Bunker Busting Round (accepted): all bars break, no HP damage.
@@ -836,6 +847,8 @@ export function createGameStore(
         set((s) => {
           const attacksMade = { ...s.attacksMade };
           const usedActivatedAbilities = { ...s.usedActivatedAbilities };
+          const bonusAttacks = { ...s.bonusAttacks };
+          const pinnedTargets = { ...s.pinnedTargets };
           for (const src of sources) {
             const id = s.board[src];
             if (!id) continue;
@@ -843,8 +856,12 @@ export function createGameStore(
             if (s.weaponStrikes[src]) {
               usedActivatedAbilities[id] = [...(usedActivatedAbilities[id] ?? []), 'Disruptive Precision'];
             }
+            // Moonrise Ambush: each Daybreak attack grants Midnight a pinned attack.
+            const target = s.attackTargets[src];
+            const targetId = target ? s.opponentBoard[target as OppSlotId] : null;
+            if (targetId) moonriseGrant(s, 'player', id, targetId, { bonusAttacks, pinnedTargets });
           }
-          return { attacksMade, usedActivatedAbilities };
+          return { attacksMade, usedActivatedAbilities, bonusAttacks, pinnedTargets };
         });
         if (sources.length === 0) {
           setTimeout(() => {
@@ -966,14 +983,20 @@ export function createGameStore(
               : [],
           );
           const plan = planAttacks({ attackers, targets, forced: null, difficulty: cpuDifficulty() });
-          // Moonrise Ambush: the bonus attack goes at Daybreak's target.
+          const oppWeaponStrikes: GameState['oppWeaponStrikes'] = {};
           for (const a of attackers) {
             const id = s.opponentBoard[a.slot]!;
-            const pinned = s.oppPinnedTargets[id];
+            // Moonrise Ambush: the bonus attack goes at Daybreak's target.
+            const pinned = pinnedTarget(s, id);
             const pinSlot = pinned ? targets.find((t) => s.board[t.slot] === pinned)?.slot : undefined;
-            if (pinSlot && (s.attacksMade[id] ?? 0) >= 1) plan[a.slot] = pinSlot;
+            if (pinSlot) plan[a.slot] = pinSlot;
+            const target = plan[a.slot];
+            const tgt = target ? targets.find((t) => t.slot === target) : undefined;
+            if (target && tgt && cpuPrefersWeaponStrike(s, a.slot, target, a.dmg, tgt.hp, cpuDifficulty())) {
+              oppWeaponStrikes[a.slot] = true;
+            }
           }
-          return { oppAttackTargets: plan };
+          return { oppAttackTargets: plan, oppWeaponStrikes };
         });
 
       /** CPU round model: another Battle round while a Hero has attacks left. */
@@ -1014,6 +1037,12 @@ export function createGameStore(
       /** Show the opponent's End banner, then hand the turn back to the player. */
       const finishOpponentTurn = () => {
         if (!oppActive() || get().winner) return;
+        // Scavenge The Dead: draw 1 per player Hero downed this CPU turn, max 2.
+        const sc = scavengeDraws(get(), 'opponent');
+        if (sc) {
+          set({ notice: makeNotice(`Scavenge The Dead — CPU draws ${sc.n}`) });
+          for (let i = 0; i < sc.n; i++) drawOpponentCard();
+        }
         // Opponent Heroes whose damage counters hit the threshold transform now.
         const st = get();
         for (const o of OPP_SLOT_IDS) {
@@ -1061,8 +1090,9 @@ export function createGameStore(
             attacksMade: {},
             bonusAttacks: {},
             weaponStrikes: {},
+            oppWeaponStrikes: {},
             oppTurnStatBuffs: {},
-            oppPinnedTargets: {},
+            pinnedTargets: {},
             abilityCardsPlayed: 0,
             enemyDownThisTurn: 0,
           }));
@@ -1088,21 +1118,21 @@ export function createGameStore(
         set((s) => {
           const attacksMade = { ...s.attacksMade };
           const bonusAttacks = { ...s.bonusAttacks };
-          const oppPinnedTargets = { ...s.oppPinnedTargets };
-          const heroes = OPP_SLOT_IDS.map((o) => s.opponentBoard[o]).filter((id): id is CardId => !!id);
-          const midnight = heroes.find((id) => RULE.moonrise(s.opponentCards[id]));
+          const pinnedTargets = { ...s.pinnedTargets };
+          const usedActivatedAbilities = { ...s.usedActivatedAbilities };
           for (const src of sources) {
             const id = s.opponentBoard[src];
             if (!id) continue;
             attacksMade[id] = (attacksMade[id] ?? 0) + 1;
+            if (s.oppWeaponStrikes[src]) {
+              usedActivatedAbilities[id] = [...(usedActivatedAbilities[id] ?? []), 'Disruptive Precision'];
+            }
             // Moonrise Ambush: each Daybreak attack grants Midnight a pinned attack.
             const target = s.oppAttackTargets[src];
-            if (midnight && midnight !== id && s.opponentCards[id]?.name.includes('Daybreak Marksman') && target) {
-              bonusAttacks[midnight] = (bonusAttacks[midnight] ?? 0) + 1;
-              oppPinnedTargets[midnight] = s.board[target]!;
-            }
+            const targetId = target ? s.board[target] : null;
+            if (targetId) moonriseGrant(s, 'opponent', id, targetId, { bonusAttacks, pinnedTargets });
           }
-          return { attacksMade, bonusAttacks, oppPinnedTargets };
+          return { attacksMade, bonusAttacks, pinnedTargets, usedActivatedAbilities };
         });
         setTimeout(() => {
           if (!oppActive()) return;
@@ -1141,14 +1171,9 @@ export function createGameStore(
               const oppDamagePopups: Partial<Record<SlotId, number>> = {};
               const destroyingSet = new Set<SlotId>();
               const counters = { ...s.counters };
-              const untargetableTurn = { ...s.untargetableTurn };
-              const attackLockTurn = { ...s.attackLockTurn };
-              const madeExample = new Set(
-                Object.keys(s.usedActivatedAbilities).filter((id) =>
-                  s.usedActivatedAbilities[id]?.includes('Make An Example'),
-                ),
-              );
-              let discards = 0;
+              const acc = newHitRiderAcc(s);
+              let board = s.board;
+              let graveyard = s.graveyard;
               // Resolve each opponent attacker's hit IN ORDER so Armor Bars deplete
               // per hit (a bar absorbs one hit then breaks).
               for (const src of Object.keys(s.oppAttackTargets) as OppSlotId[]) {
@@ -1168,15 +1193,29 @@ export function createGameStore(
                 const bars = currentArmorBars[pid] ?? heroMaxBars(s, 'player', target);
                 const baseDmg = opponentEffectiveStats(s, src).dmg.value;
                 const curHp = currentHp[pid] ?? maxHp;
-                if (attackerId && RULE.hitStealth(atkEq)) untargetableTurn[attackerId] = s.turn + 1;
+                const landed = result.outcome;
+                const rider = (hpDamage: number, killed: boolean) =>
+                  attackerId &&
+                  applyHitRiders(s, acc, { attackerId, atkCard, atkEq, targetId: pid, outcome: landed, hpDamage, killed });
+                // Disruptive Precision: the strike destroys the column's Weapon instead.
+                if (s.oppWeaponStrikes[src]) {
+                  const cSlot = `C${target[1]}` as SlotId;
+                  const wId = board[cSlot];
+                  if (wId && s.cardsById[wId]?.subType === 'Weapon') {
+                    board = { ...board, [cSlot]: null };
+                    graveyard = [...graveyard, wId];
+                    acc.notices.push(`Disruptive Precision: ${s.cardsById[wId]?.name} destroyed`);
+                  }
+                  continue;
+                }
                 // Headhunter-style finishers eliminate outright.
                 if (finisherEliminates(combat, s.cardsById[pid], { outcome: result.outcome, currentHp: curHp, bars })) {
                   if (curHp > 0) {
                     currentHp[pid] = 0;
                     oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + curHp;
                     destroyingSet.add(target);
-                    if (RULE.eliminateDiscard(atkEq)) discards++;
-                  }
+                    rider(curHp, true);
+                  } else rider(0, false);
                   continue;
                 }
                 const skipBars = ignoresArmorBars(combat, result.outcome);
@@ -1189,6 +1228,7 @@ export function createGameStore(
                 // Shell Up: bars still absorb the hit but aren't reduced.
                 if (!skipBars && s.armorLockTurn[pid] !== s.turn) currentArmorBars[pid] = hit.bars;
                 const hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'player', target, src));
+                let killed = false;
                 if (hpDamage > 0) {
                   const cur = currentHp[pid] ?? maxHp;
                   const next = Math.max(0, cur - hpDamage);
@@ -1196,35 +1236,20 @@ export function createGameStore(
                   oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + hpDamage;
                   if (next <= 0) {
                     destroyingSet.add(target);
-                    if (RULE.eliminateDiscard(atkEq)) discards++;
-                  }
-                  if (attackerId && RULE.makeAnExample(atkCard) && !madeExample.has(attackerId)) {
-                    madeExample.add(attackerId);
-                    attackLockTurn[pid] = s.turn + 1;
+                    killed = true;
                   }
                   // "Each time this Hero inflicts damage on an enemy Hero" counters.
                   const ca = attackerId ? counterAbility(s.opponentCards[attackerId]) : null;
                   if (attackerId && ca?.effect.gain === 'inflictDamage') counters[attackerId] = (counters[attackerId] ?? 0) + 1;
                 }
+                rider(hpDamage, killed);
               }
-              const usedActivatedAbilities = { ...s.usedActivatedAbilities };
-              for (const id of madeExample) {
-                const u = usedActivatedAbilities[id] ?? [];
-                if (!u.includes('Make An Example')) usedActivatedAbilities[id] = [...u, 'Make An Example'];
-              }
-              // Anvil: one random player Hand card per elimination.
-              let hand = s.hand;
-              const lost: CardId[] = [];
-              for (let i = 0; i < discards && hand.length; i++) {
-                const c = hand[Math.floor(Math.random() * hand.length)];
-                hand = hand.filter((id) => id !== c);
-                lost.push(c);
-              }
+              const riders = hitRiderPatch({ ...s, board, graveyard }, acc, 'player');
               return {
-                ...(lost.length ? { hand, graveyard: [...s.graveyard, ...lost] } : {}),
-                untargetableTurn,
-                attackLockTurn,
-                usedActivatedAbilities,
+                board,
+                graveyard,
+                ...riders,
+                ...(acc.notices.length ? { notice: makeNotice(acc.notices[acc.notices.length - 1]) } : {}),
                 counters,
                 oppOutcomePopups: popups,
                 oppDamagePopups,
@@ -1406,16 +1431,7 @@ export function createGameStore(
           }));
           revealOppCard(cardId);
           // Overpower: each Ability Card the CPU activates gives +30 ACC this turn.
-          set((st) => {
-            const buffs = { ...st.oppTurnStatBuffs };
-            for (const o of OPP_SLOT_IDS) {
-              const hid = st.opponentBoard[o];
-              if (hid && RULE.overpower(st.opponentCards[hid])) {
-                buffs[hid] = { ...buffs[hid], acc: (buffs[hid]?.acc ?? 0) + 30 };
-              }
-            }
-            return { oppTurnStatBuffs: buffs };
-          });
+          set((st) => overpowerPatch(st, 'opponent'));
           const runStep = (i: number) => {
             if (!oppActive() || get().winner) return;
             if (i >= fx.length || fx[i]() === false) {
@@ -1724,7 +1740,8 @@ export function createGameStore(
           turnStatBuffs: {},
           attacksMade: {},
           bonusAttacks: {},
-          oppPinnedTargets: {},
+          pinnedTargets: {},
+          enemyDownThisTurn: 0,
           // CPU once-per-turn abilities refresh as its turn starts.
           usedActivatedAbilities: Object.fromEntries(
             Object.entries(s.usedActivatedAbilities).filter(([id]) => !s.opponentCards[id]),
@@ -2268,6 +2285,10 @@ export function createGameStore(
       if (!card || !card.abilities || p.abilityIndex < 0 || p.abilityIndex >= card.abilities.length) {
         return;
       }
+      if (p.abilityName === 'Unnerving Survival') {
+        unnervingSet(store, 'player', p.cardId);
+        return;
+      }
       const ir = parseAbility(card.abilities[p.abilityIndex]);
       if (ir.trigger === 'usedAsMaterial') {
         const r = applyMaterialTrigger(get(), 'player', { cardId: p.cardId, abilityIndex: p.abilityIndex, ir });
@@ -2488,6 +2509,12 @@ export function createGameStore(
         const src = s.targeting;
         const weaponStrikes = { ...s.weaponStrikes };
         delete weaponStrikes[src];
+        const srcId = s.board[src];
+        const pinned = srcId ? pinnedTarget(s, srcId) : null;
+        const pinSlot = pinned ? OPP_SLOT_IDS.find((o) => s.opponentBoard[o] === pinned) : undefined;
+        if (pinSlot && legalTargets(s, 'opponent').includes(pinSlot) && (weapon || oppSlot !== pinSlot)) {
+          return { notice: makeNotice(`Moonrise Ambush: this attack must target ${s.opponentCards[pinned!]?.name}`) };
+        }
         if (weapon) {
           if (!canStrikeWeapon(s, src, oppSlot)) return s;
           weaponStrikes[src] = true;
@@ -2530,11 +2557,7 @@ export function createGameStore(
 /** Disruptive Precision: can the aiming player Hero in `src` strike the Weapon
  *  equipped to the CPU Hero in `oppSlot` this turn? */
 export function canStrikeWeapon(s: GameState, src: SlotId, oppSlot: OppSlotId): boolean {
-  const id = s.board[src];
-  if (!id || !RULE.disruptivePrecision(s.cardsById[id])) return false;
-  if ((s.usedActivatedAbilities[id] ?? []).includes('Disruptive Precision')) return false;
-  const wId = s.opponentCBoard[`OC${oppSlot[1]}` as OppCSlotId];
-  return !!wId && s.opponentCards[wId]?.subType === 'Weapon';
+  return canStrikeWeaponFor(s, 'player', src, oppSlot);
 }
 
 /**
@@ -2588,7 +2611,7 @@ function trackFieldEntries(store: StoreApi<GameStore>) {
       armorLockTurn: prune(s.armorLockTurn),
       bonusAttacks: prune(s.bonusAttacks),
       attacksMade: prune(s.attacksMade),
-      oppPinnedTargets: prune(s.oppPinnedTargets),
+      pinnedTargets: prune(s.pinnedTargets),
       oppTurnStatBuffs: prune(s.oppTurnStatBuffs),
       forcedTarget: s.forcedTarget && onField.has(s.forcedTarget) ? s.forcedTarget : null,
       oppForcedTarget: s.oppForcedTarget && onField.has(s.oppForcedTarget.cardId) ? s.oppForcedTarget : null,
@@ -2680,80 +2703,100 @@ function trackEquipment(store: StoreApi<GameStore>) {
   });
 }
 
-/** Stamp the turn each card enters the CPU's GY (Alliance of Zero reads "last
- *  turn"); forget cards that leave it. */
-/** Unnerving Survival (CPU Zero-Soldier, Normal/Hard): once per turn, when it
- *  goes from the CPU Hand or Replen to the GY, it Normal Sets itself. */
+/** Unnerving Survival: once per turn, when it goes from its owner's Hand or
+ *  Replen to the GY, it may Normal Set itself. The player is asked (yes/no);
+ *  the CPU uses it on Normal/Hard. */
 function trackUnnervingSurvival(store: StoreApi<GameStore>) {
   store.subscribe((s, prev) => {
-    if (s.opponentGraveyard === prev.opponentGraveyard || (s.difficulty ?? 'easy') === 'easy') return;
-    const before = new Set(prev.opponentGraveyard);
-    const fromPile = new Set([...prev.opponentHand, ...prev.opponentReplen]);
-    const id = s.opponentGraveyard.find(
-      (x) => !before.has(x) && fromPile.has(x) && RULE.unnervingSurvival(s.opponentCards[x]),
-    );
-    if (!id) return;
-    const tag = `Unnerving Survival#${s.turn}`;
-    if ((s.usedActivatedAbilities[id] ?? []).includes(tag)) return;
-    setTimeout(() => {
-      const st = store.getState();
-      if (st.winner || !st.opponentGraveyard.includes(id)) return;
-      const name = st.opponentCards[id]?.name;
-      if (OPP_SLOT_IDS.some((o) => st.opponentCards[st.opponentBoard[o] ?? '']?.name === name)) return;
-      const slot = OPP_SLOT_IDS.find((o) => !st.opponentBoard[o]);
-      if (!slot) return;
-      store.setState({
-        opponentGraveyard: st.opponentGraveyard.filter((x) => x !== id),
-        opponentBoard: { ...st.opponentBoard, [slot]: id },
-        oppSummon: { cardId: id, slotId: slot },
-        usedActivatedAbilities: { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), tag] },
-        notice: makeNotice(`Unnerving Survival — ${name} returns to the field`),
-      });
+    for (const side of ['player', 'opponent'] as const) {
+      if (side === 'opponent' && (s.difficulty ?? 'easy') === 'easy') continue;
+      const id = unnervingCandidate(prev, s, side);
+      if (!id) continue;
       setTimeout(() => {
-        const cur = store.getState();
-        if (cur.oppSummon?.cardId === id) store.setState({ oppSummon: null });
-      }, OPP_PLAY_SHOWCASE_MS);
-    }, 700);
+        const st = store.getState();
+        if (st.winner || !unnervingSlot(st, side, id)) return;
+        if (side === 'player') {
+          if (st.abilityPrompt) return;
+          const abilityIndex = (st.cardsById[id]?.abilities ?? []).findIndex((a) => /^Unnerving Survival:/i.test(a));
+          store.setState({ abilityPrompt: { cardId: id, abilityIndex, abilityName: 'Unnerving Survival' } });
+          return;
+        }
+        unnervingSet(store, 'opponent', id);
+      }, 700);
+    }
   });
 }
 
-/** Wingman: the first time it reaches the player's GY it returns to the Hand. */
+/** Normal Set an Unnerving Survival Hero from its owner's GY. */
+export function unnervingSet(store: StoreApi<GameStore>, side: 'player' | 'opponent', id: CardId): boolean {
+  const st = store.getState();
+  const slot = unnervingSlot(st, side, id);
+  if (!slot) return false;
+  const tag = unnervingTag(st.turn);
+  const usedActivatedAbilities = { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), tag] };
+  const name = cardOf(st, side, id)?.name;
+  if (side === 'player') {
+    store.setState({
+      graveyard: st.graveyard.filter((x) => x !== id),
+      board: { ...st.board, [slot]: id },
+      summon: { cardId: id, slotId: slot as SlotId },
+      usedActivatedAbilities,
+      notice: makeNotice(`Unnerving Survival — ${name} returns to the field`),
+    });
+    setTimeout(() => {
+      if (store.getState().summon?.cardId === id) store.setState({ summon: null });
+    }, SUMMON_SHOWCASE_MS);
+    return true;
+  }
+  store.setState({
+    opponentGraveyard: st.opponentGraveyard.filter((x) => x !== id),
+    opponentBoard: { ...st.opponentBoard, [slot]: id },
+    oppSummon: { cardId: id, slotId: slot as OppSlotId },
+    usedActivatedAbilities,
+    notice: makeNotice(`Unnerving Survival — ${name} returns to the field`),
+  });
+  setTimeout(() => {
+    if (store.getState().oppSummon?.cardId === id) store.setState({ oppSummon: null });
+  }, OPP_PLAY_SHOWCASE_MS);
+  return true;
+}
+
+/** Wingman: the first time it reaches its owner's GY it returns to the Hand. */
 function trackWingman(store: StoreApi<GameStore>) {
   store.subscribe((s, prev) => {
-    if (s.graveyard === prev.graveyard) return;
-    const before = new Set(prev.graveyard);
-    const back = s.graveyard.filter(
-      (id) => !before.has(id) && !s.wingmanUsed[id] && RULE.returnsFromGy(s.cardsById[id]),
-    );
-    if (!back.length) return;
-    // Let the GY glide land before it flies back to the Hand.
-    setTimeout(() => {
-      const st = store.getState();
-      const ids = back.filter((id) => st.graveyard.includes(id));
-      if (!ids.length) return;
-      const used = { ...st.wingmanUsed };
-      for (const id of ids) used[id] = true;
-      store.setState({
-        graveyard: st.graveyard.filter((id) => !ids.includes(id)),
-        hand: [...st.hand, ...ids],
-        wingmanUsed: used,
-        notice: makeNotice('Wingman returns to your Hand'),
-      });
-    }, 600);
+    for (const side of ['player', 'opponent'] as const) {
+      const back = wingmanReturns(prev, s, side);
+      if (!back.length) continue;
+      // Let the GY glide land before it flies back to the Hand.
+      setTimeout(() => {
+        const st = store.getState();
+        const gy = side === 'player' ? st.graveyard : st.opponentGraveyard;
+        const ids = back.filter((id) => gy.includes(id));
+        if (!ids.length) return;
+        const wingmanUsed = { ...st.wingmanUsed };
+        for (const id of ids) wingmanUsed[id] = true;
+        const rest = gy.filter((id) => !ids.includes(id));
+        store.setState(
+          side === 'player'
+            ? { graveyard: rest, hand: [...st.hand, ...ids], wingmanUsed, notice: makeNotice('Wingman returns to your Hand') }
+            : {
+                opponentGraveyard: rest,
+                opponentHand: [...st.opponentHand, ...ids],
+                wingmanUsed,
+                notice: makeNotice("Wingman returns to the CPU's Hand"),
+              },
+        );
+      }, 600);
+    }
   });
 }
-
+/** Stamp the turn each card enters the CPU's GY (Alliance of Zero reads "last
+ *  turn"); forget cards that leave it. */
 function trackOppGraveyard(store: StoreApi<GameStore>) {
   store.subscribe((s, prev) => {
-    if (s.opponentGraveyard !== prev.opponentGraveyard && s.activePlayer === 'player') {
-      // Scavenge The Dead: count CPU Heroes leaving the field for the GY on our turn.
-      const before = new Set(prev.opponentGraveyard);
-      const onField = new Set(Object.values(prev.opponentBoard));
-      const down = s.opponentGraveyard.filter(
-        (id) => !before.has(id) && onField.has(id) && s.opponentCards[id]?.type === 'A',
-      ).length;
-      if (down) store.setState({ enemyDownThisTurn: store.getState().enemyDownThisTurn + down });
-    }
+    // Scavenge The Dead: count enemy Heroes the active side sends field -> GY.
+    const down = s.activePlayer === prev.activePlayer ? enemyHeroesDowned(prev, s) : 0;
+    if (down) store.setState({ enemyDownThisTurn: store.getState().enemyDownThisTurn + down });
     const stamp = (gy: CardId[], prevGy: CardId[], turns: Record<CardId, number> | undefined) => {
       if (gy === prevGy) return null;
       const before = new Set(prevGy);
