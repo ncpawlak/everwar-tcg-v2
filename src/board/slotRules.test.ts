@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   canDrop,
+  boardMaterials,
   canDropCard,
   canAffordTribute,
   emptySlots,
@@ -152,6 +153,18 @@ describe('tribute-summon rules (level-3 A cards)', () => {
     expect(canDropCard(withMats, cardsById, 'A1', a4)).toBe(true);
     // B zones are never a tribute drop target.
     expect(canDropCard(withMats, cardsById, 'B1', a4)).toBe(false);
+  });
+
+  it('Heroes Set this turn are not tribute materials', () => {
+    const a4 = cardsById['card-hero-40']; // needs 3
+    const board = withCards({ A1: 'card-hero-1', A2: 'card-hero-17' }); // 1+2
+    const fresh = { heroSetTurn: { 'card-hero-1': 5 }, turn: 5 };
+    expect(boardMaterials(board, cardsById, fresh).map((m) => m.cardId)).toEqual(['card-hero-17']);
+    expect(canAffordTribute(board, cardsById, a4, fresh)).toBe(false);
+    expect(canDropCard(board, cardsById, 'A3', a4, fresh)).toBe(false);
+    expect(slotHighlightedForCard(board, cardsById, 'A3', a4, fresh)).toBe(false);
+    // Set on an earlier turn → usable again.
+    expect(canAffordTribute(board, cardsById, a4, { ...fresh, turn: 6 })).toBe(true);
   });
 });
 

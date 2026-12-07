@@ -20,6 +20,12 @@
 
 ## [Unreleased]
 
+## [0.9.1] — Gameplay rules fixes
+
+#### Fixed
+- **Unusable Ability Cards can't be played.** A parsed spell that would do nothing (no unequipped matching Hero / no matching Deck card for Big Weapon Drop, unpayable Hand cost, failed "lost last turn" condition, nothing to draw / reveal / search) is now blocked for the player (drag-drop, quick-set, slot highlight; a notice explains why) and the CPU (every difficulty). New pure `spellUsable` (`spells.ts`) and `abilityCardUnusable` / `playerAbilityCardBlocked` (`cardRules.ts`).
+- **Heroes Set this turn are no longer Replen / Commit Set materials**, for the player (affordability, highlight, material picker, confirm validation) and the CPU tribute planner. `boardMaterials` / `canAffordTribute` / `canDropCard` / `slotHighlightedForCard` take an optional `{ heroSetTurn, turn }`.
+
 ## [0.9.0] — Card graphics & format refresh
 
 ### Everwar — Military sci-fi visual pass ✅

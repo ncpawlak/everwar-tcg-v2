@@ -176,3 +176,40 @@ export function spellCostOptions(ir: SpellIR, hand: readonly CardId[], lookup: R
   if (!ir.cost) return [];
   return hand.filter((id) => !ir.cost!.heroOnly || lookup[id]?.type === 'A');
 }
+
+/** What a side has available when deciding whether a spell can do anything. */
+export interface SpellContext {
+  deck: readonly CardId[];
+  /** Hand without the spell itself. */
+  hand: readonly CardId[];
+  lookup: Record<CardId, Card>;
+  /** Heroes on the caster's field with no Equipment. */
+  unequippedAllies: readonly Card[];
+  /** Did a caster Hero matching `sel` get destroyed/eliminated last turn? */
+  lostLastTurn: (sel: DeckCardSelector) => boolean;
+}
+
+/**
+ * Can this spell actually be used right now? False when its cost can't be paid,
+ * a condition fails, an "equip ally" step has no ally or Equipment, or no step
+ * would do anything — such a card would just be wasted, so it can't be played.
+ */
+export function spellUsable(ir: SpellIR, ctx: SpellContext): boolean {
+  if (ir.cost && spellCostOptions(ir, ctx.hand, ctx.lookup).length === 0) return false;
+  let effect = false;
+  for (const step of ir.steps) {
+    if (step.kind === 'requireAllyLostLastTurn') {
+      if (!ctx.lostLastTurn(step.select)) return false;
+    } else if (step.kind === 'equipAlly') {
+      const ally = ctx.unequippedAllies.some((c) => matchesDeckSelector(c, step.ally));
+      const equip = !!step.equip && tutorPicks(ctx.deck, ctx.lookup, step.equip, 1).length > 0;
+      if (!ally || !equip) return false;
+      effect = true;
+    } else if (step.kind === 'tutor') {
+      if (tutorPicks(ctx.deck, ctx.lookup, step.select, 1).length) effect = true;
+    } else if (step.kind === 'draw' || step.kind === 'reveal') {
+      if (ctx.deck.length) effect = true;
+    }
+  }
+  return effect;
+}

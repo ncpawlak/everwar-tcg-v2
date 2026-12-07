@@ -1445,7 +1445,8 @@ describe('P7-S4 opponent AI (draw + summon)', () => {
         // A free Vanguard, its linked-column Bulwark, and an Arcane.
         // A3 -> O3, C3 -> OC3 (linked to O3), B1 -> OB1.
         opponentHand: ['opp-deck-hero-1', 'opp-deck-equipment-3', 'opp-deck-ability-1'],
-        opponentDeck: [],
+        // Cards left to reveal so the Arcane (Snowmobile Transport) is usable.
+        opponentDeck: Array.from({ length: 10 }, (_, i) => `opp-deck-hero-${i + 2}`),
         opponentBoard: { O1: null, O2: null, O3: null, O4: null },
         opponentBBoard: { OB1: null, OB2: null, OB3: null, OB4: null },
         opponentCBoard: { OC1: null, OC2: null, OC3: null, OC4: null },
@@ -1467,7 +1468,9 @@ describe('P7-S4 opponent AI (draw + summon)', () => {
       // Arcane set to the first open OB-slot (OB1).
       expect(s.opponentBBoard.OB1).toBe('opp-deck-ability-1');
       // All three left the hand.
-      expect(s.opponentHand).toEqual([]);
+      expect(s.opponentHand).not.toContain('opp-deck-hero-1');
+      expect(s.opponentHand).not.toContain('opp-deck-equipment-3');
+      expect(s.opponentHand).not.toContain('opp-deck-ability-1');
       // The last reveal has cleared before Battle.
       expect(s.oppSummon).toBeNull();
     } finally {
@@ -2297,14 +2300,15 @@ describe('B-card spells', () => {
     vi.useRealTimers();
   });
 
-  it('a Hand cost with nothing to pay fizzles the spell', () => {
+  it('a Hand cost with nothing to pay blocks the spell (it stays in Hand)', () => {
     vi.useFakeTimers();
     const store = storeWithHand(['card-ability-8']);
     store.getState().beginDrag('card-ability-8');
     store.getState().dropCard('card-ability-8', 'B1');
     vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
     expect(store.getState().spellCost).toBeNull();
-    expect(store.getState().hand).toHaveLength(0);
+    expect(store.getState().hand).toEqual(['card-ability-8']);
+    expect(store.getState().board.B1).toBeNull();
     vi.useRealTimers();
   });
 
@@ -2363,14 +2367,15 @@ describe('B-card spells', () => {
     vi.useRealTimers();
   });
 
-  it('Man Down!: fizzles without a Coalition loss last turn', () => {
+  it("Man Down!: can't be played without a Coalition loss last turn", () => {
     vi.useFakeTimers();
     const base = createInitialState();
     const spell = 'card-ability-6';
     const deck = base.deck.filter((id) => id !== spell);
     const store = createGameStore({ ...base, hand: [spell], deck, phase: 'main', turn: 3 });
     cast(store, spell);
-    expect(store.getState().hand).toHaveLength(0);
+    expect(store.getState().hand).toEqual([spell]);
+    expect(store.getState().board.B1).toBeNull();
     expect(store.getState().deck).toHaveLength(deck.length);
     vi.useRealTimers();
   });
@@ -2424,7 +2429,7 @@ describe('B-card spells', () => {
     vi.useRealTimers();
   });
 
-  it('Big Weapon Drop: fizzles with no unequipped Heavy Hero', () => {
+  it("Big Weapon Drop: can't be played (or quick-set) with no unequipped Heavy Hero", () => {
     vi.useFakeTimers();
     const base = createInitialState();
     const spell = 'card-ability-9';
@@ -2432,7 +2437,44 @@ describe('B-card spells', () => {
     const store = createGameStore({ ...base, hand: [spell], deck, phase: 'main' });
     cast(store, spell);
     expect(store.getState().spellChoice).toBeNull();
-    expect(store.getState().replen).toHaveLength(0);
+    expect(store.getState().hand).toEqual([spell]);
+    expect(store.getState().board.B1).toBeNull();
+    expect(store.getState().notice?.text).toMatch(/can't be played/);
+    store.getState().autoPlaceCard(spell);
+    expect(store.getState().hand).toEqual([spell]);
+    expect(store.getState().abilityCardsPlayed).toBe(0);
+    vi.useRealTimers();
+  });
+});
+
+describe('tribute materials Set this turn', () => {
+  it("a Hero Set this turn can't be a Replen Set material", () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const hand = ['card-hero-1', 'card-hero-40']; // Lv1, Lv3 (needs 3)
+    const store = createGameStore({
+      ...base,
+      hand,
+      deck: base.deck.filter((id) => !hand.includes(id) && id !== 'card-hero-17'),
+      board: { ...base.board, A2: 'card-hero-17' }, // Lv2, Set on an earlier turn
+      phase: 'main',
+      turn: 3,
+    });
+    store.getState().beginDrag('card-hero-1');
+    store.getState().dropCard('card-hero-1', 'A1');
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    expect(store.getState().heroSetTurn['card-hero-1']).toBe(3);
+    // 1 + 2 = 3, but the Lv1 was Set this turn → no legal materials.
+    store.getState().beginDrag('card-hero-40');
+    store.getState().dropCard('card-hero-40', 'A3');
+    expect(store.getState().pendingTribute).toBeNull();
+    store.getState().autoPlaceCard('card-hero-40');
+    expect(store.getState().pendingTribute).toBeNull();
+    // Even a forced confirm is rejected.
+    store.setState({ pendingTribute: { cardId: 'card-hero-40' } });
+    store.getState().confirmTributeSummon(['A1', 'A2']);
+    expect(store.getState().board.A1).toBe('card-hero-1');
+    expect(store.getState().pendingSummon).toBeNull();
     vi.useRealTimers();
   });
 });

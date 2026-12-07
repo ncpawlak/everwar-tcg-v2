@@ -3,7 +3,7 @@ import type { Card, CardId, CardType, DiceState, Difficulty, GameState, OppBSlot
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createInitialState, OPENING_HAND_SIZE } from './cardData';
 import { cardValue, cheapestHandCard, equipValue, heroValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
-import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind } from '../board/slotRules';
+import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind, setThisTurn } from '../board/slotRules';
 import { shuffleArray } from './shuffle';
 import {
   effectiveStats,
@@ -33,7 +33,7 @@ import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
-import { RULE, abilityCardBlocked, echoLeadPenalty, isTargetable, legalTargets, sideHeroes } from '../abilities/cardRules';
+import { RULE, abilityCardUnusable, echoLeadPenalty, isTargetable, legalTargets, playerAbilityCardBlocked, sideHeroes } from '../abilities/cardRules';
 import { matchesDeckSelector, parseSpell, spellCostOptions, tutorPicks, type DeckCardSelector, type SpellIR, type SpellStep } from '../abilities/spells';
 import { onSetAbilities, onSetNeedsChoice, onSetChoiceOptions, dominationVictims } from '../abilities/onSet';
 import type { SetKind } from '../abilities/abilityIR';
@@ -373,10 +373,11 @@ export function createGameStore(
         });
       };
 
-      /** Disconnected Comms / Comm Jam: true (with a notice) when the CPU's
-       *  field forbids playing this Ability Card now. */
+      /** Disconnected Comms / Comm Jam, or a card that would do nothing (no
+       *  legal target / unpayable cost): true (with a notice) when this Ability
+       *  Card can't be played now. */
       const abilityCardGated = (card: Card): boolean => {
-        const why = abilityCardBlocked(get(), card);
+        const why = playerAbilityCardBlocked(get(), card);
         if (why) set({ notice: makeNotice(why) });
         return !!why;
       };
@@ -1600,6 +1601,8 @@ export function createGameStore(
 
         const ir = parseSpell(card.effect);
         if (!ir) return null;
+        // Never waste a card that would do nothing (any difficulty).
+        if (abilityCardUnusable(s, card, 'opponent')) return null;
         let costPick: CardId | null = null;
         if (ir.cost) {
           costPick = cheapestHandCard(s, cardId, (c) => !ir.cost!.heroOnly || c.type === 'A');
@@ -2485,7 +2488,7 @@ export function createGameStore(
         s.phase === 'main' &&
         card &&
         slotId !== null &&
-        canDropCard(s.board, s.cardsById, slotId, card)
+        canDropCard(s.board, s.cardsById, slotId, card, s)
       ) {
         if (card.type === 'B' && abilityCardGated(card)) {
           set({ dragging: null });
@@ -2519,7 +2522,7 @@ export function createGameStore(
       // selection (if affordable). The target slot is picked afterward, so no
       // board slot needs to be free right now.
       if (requiresTribute(card)) {
-        if (!canAffordTribute(s.board, s.cardsById, card)) return;
+        if (!canAffordTribute(s.board, s.cardsById, card, s)) return;
         set({ pendingTribute: { cardId } });
         return;
       }
@@ -2543,7 +2546,7 @@ export function createGameStore(
         if (aSlot[0] !== 'A') return;
         const mid = s.board[aSlot];
         const mc = mid ? s.cardsById[mid] : undefined;
-        if (!mc) return;
+        if (!mc || setThisTurn(mid!, s)) return;
         mats.push(mc);
       }
       const kind = tributeSetKind(card, mats);

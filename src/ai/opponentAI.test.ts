@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { planAttacks, shouldMulligan } from './opponentAI';
+import { planAttacks, planTribute, shouldMulligan } from './opponentAI';
 import { createGameStore, OPP_EFFECT_STEP_MS, OPP_MAIN_DURATION_MS, OPP_PHASE_STEP_MS, OPP_PLAY_GAP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, SHUFFLE_SPREAD_MS } from '../state/gameStore';
 import { createInitialState, OPENING_HAND_SIZE } from '../state/cardData';
 import { requiresTribute } from '../board/slotRules';
@@ -194,6 +194,22 @@ describe('CPU turn by difficulty', () => {
     const s = store.getState();
     expect(Object.values(s.opponentBoard)).toContain(big.id);
     expect(s.opponentReplen).toEqual(expect.arrayContaining([l1.id, l2.id]));
+  });
+
+  it('planTribute never uses Heroes Set this turn as materials', () => {
+    const base = createInitialState();
+    const big = oppFind(base, (c) => c.type === 'A' && c.level === 3 && !c.commander && requiresTribute(c));
+    const l1 = oppFind(base, (c) => c.type === 'A' && c.level === 1 && !requiresTribute(c));
+    const l2 = oppFind(base, (c) => c.type === 'A' && c.level === 2 && !requiresTribute(c));
+    const s: GameState = {
+      ...base,
+      turn: 4,
+      opponentHand: [big.id],
+      opponentBoard: { ...base.opponentBoard, O1: l1.id, O2: l2.id, O3: null, O4: null },
+    };
+    expect(planTribute(s, 'normal')).toMatchObject({ cardId: big.id });
+    expect(planTribute({ ...s, heroSetTurn: { [l1.id]: 4 } }, 'normal')).toBeNull();
+    expect(planTribute({ ...s, heroSetTurn: { [l1.id]: 3, [l2.id]: 3 } }, 'normal')).toMatchObject({ cardId: big.id });
   });
 
   it('a tribute Set keeps the best material Equipment on the new Hero', () => {

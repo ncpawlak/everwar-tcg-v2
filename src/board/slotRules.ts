@@ -174,17 +174,30 @@ export function tributeSetKind(card: Card, materials: Card[]): SetKind | null {
   return null;
 }
 
+/** When Heroes were Set, so ones Set this turn can be excluded as materials. */
+export interface SetTurnInfo {
+  heroSetTurn?: Record<string, number>;
+  turn: number;
+}
+
+/** A Hero Set this turn can't be used as a Replen/Commit Set material. */
+export function setThisTurn(cardId: string, info?: SetTurnInfo): boolean {
+  return !!info && info.heroSetTurn?.[cardId] === info.turn;
+}
+
 /** Summon levels of the A-cards currently on the player's board — the pool of
- * tribute materials, keyed by their A-slot id. */
+ * tribute materials, keyed by their A-slot id. With `info`, Heroes Set this
+ * turn are left out (they can't be materials yet). */
 export function boardMaterials(
   board: GameState['board'],
   cardsById: Record<string, Card>,
+  info?: SetTurnInfo,
 ): { slotId: SlotId; cardId: string; level: number }[] {
   const out: { slotId: SlotId; cardId: string; level: number }[] = [];
   for (const slotId of SLOT_IDS) {
     if (slotType(slotId) !== 'A') continue;
     const cardId = board[slotId];
-    if (!cardId) continue;
+    if (!cardId || setThisTurn(cardId, info)) continue;
     const card = cardsById[cardId];
     if (!card) continue;
     out.push({ slotId, cardId, level: card.level ?? 1 });
@@ -209,9 +222,10 @@ export function canAffordTribute(
   board: GameState['board'],
   cardsById: Record<string, Card>,
   card: Card,
+  info?: SetTurnInfo,
 ): boolean {
   const target = card.level ?? 0;
-  const pool = boardMaterials(board, cardsById);
+  const pool = boardMaterials(board, cardsById, info);
   if (hasSubsetSum(pool.map((m) => m.level), target)) return true;
   return setPermissions(card).some((p) => {
     if (!p.materials || p.setKind === 'normal') return false;
@@ -232,9 +246,10 @@ export function slotHighlightedForCard(
   cardsById: Record<string, Card>,
   slotId: SlotId,
   card: Card,
+  info?: SetTurnInfo,
 ): boolean {
   if (requiresTribute(card)) {
-    if (!canAffordTribute(board, cardsById, card)) return false;
+    if (!canAffordTribute(board, cardsById, card, info)) return false;
     const zone = slotType(slotId);
     return zone === 'A' || zone === 'C';
   }
@@ -251,9 +266,10 @@ export function canDropCard(
   cardsById: Record<string, Card>,
   slotId: SlotId | null,
   card: Card,
+  info?: SetTurnInfo,
 ): boolean {
   if (requiresTribute(card)) {
-    if (slotId === null || !canAffordTribute(board, cardsById, card)) return false;
+    if (slotId === null || !canAffordTribute(board, cardsById, card, info)) return false;
     const zone = slotType(slotId);
     return zone === 'A' || zone === 'C';
   }
