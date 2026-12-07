@@ -7,11 +7,10 @@ import { selectCardVisual } from '../animation/poseSelectors';
 import { MotionCard } from '../animation/MotionCard';
 import { CardView } from '../cards/CardView';
 import { projectingAuraCardIds } from '../abilities/auras';
-import { abilityZones, hasAvailableActivated } from '../abilities/activated';
+import { hasAvailableActivated } from '../abilities/activated';
 
 // Shared across every CardEntity: computed once per store update, not per card.
 const auraIdsOf = perSnapshot((s) => projectingAuraCardIds(playerField(s)));
-const zonesOf = perSnapshot((s) => abilityZones(s));
 const boardIdsOf = perSnapshot((s) => new Set(Object.values(s.board)));
 
 /** Below the top two of a face-up pile stack: covered, so skip its face. (Two,
@@ -46,12 +45,7 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
         card?.type === 'A' &&
         onPlayerBoard &&
         state.summon?.cardId !== cardId &&
-        hasAvailableActivated(card, {
-          isPlayerMain: state.activePlayer === 'player' && state.phase === 'main',
-          onPlayerBoard,
-          usedNames: state.usedActivatedAbilities[cardId] ?? [],
-          ...zonesOf(state),
-        });
+        hasAvailableActivated(state, card);
       return {
         px, py, pz, rx, ry, rz,
         config: visual.config,

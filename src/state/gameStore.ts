@@ -1,8 +1,8 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Card, CardId, CardType, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, Vec3 } from './types';
+import type { Card, CardId, CardType, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createInitialState, OPENING_HAND_SIZE } from './cardData';
-import { cardValue, cheapestHandCard, equipValue, heroValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
+import { cheapestHandCard, equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
 import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind, setThisTurn, equipStandsAlone } from '../board/slotRules';
 import { shuffleArray } from './shuffle';
 import {
@@ -21,21 +21,42 @@ import { resolveRoll, isSpecialHero } from './diceRules';
 import { applyArmorToHit } from './armorCombat';
 import { parseAbilities, parseAbility } from '../abilities/parseAbility';
 import {
-  abilityNeedsTarget,
-  abilityTargetOptions,
-  abilityZones,
-  activationFeasible,
-  costPickZone,
-  playerBoardHeroes,
-  abilityMaxTargets,
-} from '../abilities/activated';
+  activationUsable,
+  applyActivation,
+  costOptions,
+  costPick,
+  maxTargets,
+  needsTarget,
+  targetOptions,
+} from '../cards/activationEngine';
+import {
+  applyHitRiders,
+  canStrikeWeaponFor,
+  cardOf,
+  cpuPrefersWeaponStrike,
+  enemyHeroesDowned,
+  hitRiderPatch,
+  moonriseGrant,
+  newHitRiderAcc,
+  overpowerPatch,
+  pinnedTarget,
+  scavengeDraws,
+  unnervingCandidate,
+  unnervingSlot,
+  unnervingTag,
+  wingmanReturns,
+} from '../cards/combatHooks';
+import { cpuActivationPlan } from '../cards/activationAI';
 import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
-import { RULE, abilityCardUnusable, echoLeadPenalty, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, sideHeroes, wrongWindowNotice } from '../abilities/cardRules';
-import { matchesDeckSelector, parseSpell, spellCostOptions, tutorPicks, type DeckCardSelector, type SpellIR, type SpellStep } from '../abilities/spells';
-import { onSetAbilities, onSetNeedsChoice, onSetChoiceOptions, dominationVictims } from '../abilities/onSet';
+import { abilityCardUnusable, echoLeadPenalty, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
+import { parseSpell, spellCostOptions, type SpellIR } from '../abilities/spells';
+import { beginStep, finishStep, type StepResult } from '../cards/spellEngine';
+import { cpuSpellPick, cpuSpellWorthIt } from '../cards/spellAI';
+import { applyMaterialTrigger, applyOnSetAuto, applyOnSetPick, cpuOnSetPick, materialTriggers, onSetAutoUsable, onSetNeedsPick, onSetOptions, onSetTriggers, type OnSetResult } from '../cards/onSetEngine';
+import { slotOfHero } from '../cards/sideView';
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
 import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
@@ -195,10 +216,10 @@ export interface GameActions {
    * board, the ability is an activated one, and (if once-per-turn) it hasn't
    * been used this turn. */
   activateAbility: (cardId: CardId, abilityIndex: number) => void;
-  /** During an ability's `cost` step, stage a Hand card to send to Replen and
-   *  advance to the `target` step. No-op unless a cost selection is pending and
-   *  the card is in the player's Hand. */
-  chooseAbilityCost: (cardId: CardId) => void;
+  /** During an ability's `cost` step, pay with the picked card(s) (from the
+   *  Hand, Replen or field, per the cost) and advance to the `target` step or
+   *  resolve. No-op unless the pick is legal for the cost. */
+  chooseAbilityCost: (cardIds: CardId | CardId[]) => void;
   /** During an ability's `target` step, choose the target Hero and resolve the
    *  ability: pay the staged cost, apply the buff, mark it used, and fire the
    *  showcase. No-op unless a target selection is pending and the card is legal. */
@@ -215,7 +236,8 @@ export interface GameActions {
   /** Pay a B card's Hand cost with `cardId`, then resolve the rest of the spell. */
   resolveSpellCost: (cardId: CardId) => void;
   /** Resolve the open `spellChoice` with the picked card and resume the spell. */
-  resolveSpellChoice: (cardId: CardId) => void;
+  /** Pick for the open spell choice; null declines an optional one. */
+  resolveSpellChoice: (cardId: CardId | null) => void;
   /** Multi-target pick for an activated ability (Heavy Suppression: up to 2). */
   chooseAbilityTargets: (cardIds: CardId[]) => void;
   /** Answer the open optional counter-threshold prompt (Devil Dog Reinforcement). */
@@ -320,6 +342,9 @@ export interface GameActions {
 
 export type GameStore = GameState & GameActions;
 
+/** How a Hero was just Set, for its On-Set and used-as-material triggers. */
+type SetInfo = { kind: SetKind; materials: number; materialIds?: CardId[] };
+
 export function createGameStore(
   initial: GameState = createInitialState(),
 ): StoreApi<GameStore> {
@@ -392,12 +417,13 @@ export function createGameStore(
         cardId: CardId,
         cardType: CardType,
         slotId: SlotId,
-        setInfo: { kind: SetKind; materials: number } = { kind: 'normal', materials: 0 },
+        setInfo: SetInfo = { kind: 'normal', materials: 0 },
       ) => {
         const s = get();
         // A B card's on-play ability resolves once its showcase finishes.
         const ability = cardType === 'B' ? s.cardsById[cardId]?.ability : undefined;
-        if (cardType === 'B') set({ abilityCardsPlayed: s.abilityCardsPlayed + 1 });
+        // Overpower: each Ability Card activated gives +30 ACC this turn.
+        if (cardType === 'B') set((st) => ({ abilityCardsPlayed: s.abilityCardsPlayed + 1, ...overpowerPatch(st, 'player') }));
         set({
           hand: s.hand.filter((id) => id !== cardId),
           board: { ...s.board, [slotId]: cardId },
@@ -457,14 +483,12 @@ export function createGameStore(
         });
         // Scavenge The Dead (Ogre): draw 1 per enemy Hero eliminated/destroyed this turn, max 2.
         {
-          const s = get();
-          const ogre = sideHeroes(s, 'player').find((h) => RULE.scavenge(h.card));
-          const n = Math.min(2, s.enemyDownThisTurn, s.deck.length);
-          if (ogre && n > 0) {
-            set({ notice: makeNotice(`Scavenge The Dead — draw ${n}`) });
-            set({ abilityShowcase: { cardId: ogre.id, abilityName: 'Scavenge The Dead' } });
-            scheduleShowcaseClear(ogre.id);
-            drawStaggered(n);
+          const sc = scavengeDraws(get(), 'player');
+          if (sc) {
+            set({ notice: makeNotice(`Scavenge The Dead — draw ${sc.n}`) });
+            set({ abilityShowcase: { cardId: sc.heroId, abilityName: 'Scavenge The Dead' } });
+            scheduleShowcaseClear(sc.heroId);
+            drawStaggered(sc.n);
           }
           set({ enemyDownThisTurn: 0 });
         }
@@ -613,28 +637,23 @@ export function createGameStore(
           }
 
           // On-hit riders shared by every damage path below.
-          const extra: Partial<GameState> = {};
+          let extra: Partial<GameState> = {};
           const onHit = (hpDamage: number, killed: boolean) => {
-            if (!srcId) return;
-            const nextTurn = s.turn + 1;
-            const untargetableTurn = { ...s.untargetableTurn };
-            if (RULE.hitStealth(eqCard)) untargetableTurn[srcId] = nextTurn;
-            if (hpDamage > 0 && RULE.whiteout(srcCard) && eqCard?.subType === 'Weapon' && eqCard.weaponClass === 'Precision') {
-              untargetableTurn[srcId] = nextTurn;
-            }
-            extra.untargetableTurn = untargetableTurn;
-            const used = s.usedActivatedAbilities[srcId] ?? [];
-            if (hpDamage > 0 && result.outcome === 'crit' && RULE.pinkMist(srcCard) && !used.includes('Pink Mist')) {
-              extra.bonusAttacks = { ...s.bonusAttacks, [srcId]: (s.bonusAttacks[srcId] ?? 0) + 1 };
-              extra.usedActivatedAbilities = { ...s.usedActivatedAbilities, [srcId]: [...used, 'Pink Mist'] };
-              extra.notice = makeNotice(`Pink Mist: ${srcCard?.name} can make 1 additional attack`);
-            }
-            if (killed && RULE.eliminateDiscard(eqCard) && s.opponentHand.length) {
-              const lost = s.opponentHand[Math.floor(Math.random() * s.opponentHand.length)];
-              extra.opponentHand = s.opponentHand.filter((id) => id !== lost);
-              extra.opponentGraveyard = [...s.opponentGraveyard, lost];
-              extra.notice = makeNotice(`${eqCard?.name}: opponent discards ${s.opponentCards[lost]?.name ?? 'a card'}`);
-            }
+            if (!srcId || result.outcome === 'miss') return;
+            const acc = newHitRiderAcc(s);
+            applyHitRiders(s, acc, {
+              attackerId: srcId,
+              atkCard: srcCard,
+              atkEq: eqCard,
+              targetId: oppId,
+              outcome: result.outcome,
+              hpDamage,
+              killed,
+            });
+            const before = s.opponentHand.length;
+            extra = hitRiderPatch(s, acc, 'opponent');
+            if (extra.opponentHand && extra.opponentHand.length < before) acc.notices.push(`${eqCard?.name}: opponent discards a card`);
+            if (acc.notices.length) extra.notice = makeNotice(acc.notices[acc.notices.length - 1]);
           };
 
           // Bunker Busting Round (accepted): all bars break, no HP damage.
@@ -828,6 +847,8 @@ export function createGameStore(
         set((s) => {
           const attacksMade = { ...s.attacksMade };
           const usedActivatedAbilities = { ...s.usedActivatedAbilities };
+          const bonusAttacks = { ...s.bonusAttacks };
+          const pinnedTargets = { ...s.pinnedTargets };
           for (const src of sources) {
             const id = s.board[src];
             if (!id) continue;
@@ -835,8 +856,12 @@ export function createGameStore(
             if (s.weaponStrikes[src]) {
               usedActivatedAbilities[id] = [...(usedActivatedAbilities[id] ?? []), 'Disruptive Precision'];
             }
+            // Moonrise Ambush: each Daybreak attack grants Midnight a pinned attack.
+            const target = s.attackTargets[src];
+            const targetId = target ? s.opponentBoard[target as OppSlotId] : null;
+            if (targetId) moonriseGrant(s, 'player', id, targetId, { bonusAttacks, pinnedTargets });
           }
-          return { attacksMade, usedActivatedAbilities };
+          return { attacksMade, usedActivatedAbilities, bonusAttacks, pinnedTargets };
         });
         if (sources.length === 0) {
           setTimeout(() => {
@@ -958,14 +983,20 @@ export function createGameStore(
               : [],
           );
           const plan = planAttacks({ attackers, targets, forced: null, difficulty: cpuDifficulty() });
-          // Moonrise Ambush: the bonus attack goes at Daybreak's target.
+          const oppWeaponStrikes: GameState['oppWeaponStrikes'] = {};
           for (const a of attackers) {
             const id = s.opponentBoard[a.slot]!;
-            const pinned = s.oppPinnedTargets[id];
+            // Moonrise Ambush: the bonus attack goes at Daybreak's target.
+            const pinned = pinnedTarget(s, id);
             const pinSlot = pinned ? targets.find((t) => s.board[t.slot] === pinned)?.slot : undefined;
-            if (pinSlot && (s.attacksMade[id] ?? 0) >= 1) plan[a.slot] = pinSlot;
+            if (pinSlot) plan[a.slot] = pinSlot;
+            const target = plan[a.slot];
+            const tgt = target ? targets.find((t) => t.slot === target) : undefined;
+            if (target && tgt && cpuPrefersWeaponStrike(s, a.slot, target, a.dmg, tgt.hp, cpuDifficulty())) {
+              oppWeaponStrikes[a.slot] = true;
+            }
           }
-          return { oppAttackTargets: plan };
+          return { oppAttackTargets: plan, oppWeaponStrikes };
         });
 
       /** CPU round model: another Battle round while a Hero has attacks left. */
@@ -1006,6 +1037,12 @@ export function createGameStore(
       /** Show the opponent's End banner, then hand the turn back to the player. */
       const finishOpponentTurn = () => {
         if (!oppActive() || get().winner) return;
+        // Scavenge The Dead: draw 1 per player Hero downed this CPU turn, max 2.
+        const sc = scavengeDraws(get(), 'opponent');
+        if (sc) {
+          set({ notice: makeNotice(`Scavenge The Dead — CPU draws ${sc.n}`) });
+          for (let i = 0; i < sc.n; i++) drawOpponentCard();
+        }
         // Opponent Heroes whose damage counters hit the threshold transform now.
         const st = get();
         for (const o of OPP_SLOT_IDS) {
@@ -1044,13 +1081,18 @@ export function createGameStore(
             turn: s.turn + 1,
             activePlayer: 'player',
             usedActivatedAbilities: {},
-            enemyStatDebuffs: {},
+            // Debuffs on CPU Heroes expire; the CPU's own on player Heroes last
+            // through the player's turn.
+            enemyStatDebuffs: Object.fromEntries(
+              Object.entries(s.enemyStatDebuffs).filter(([id]) => !s.opponentCards[id]),
+            ),
             forcedTarget: null,
             attacksMade: {},
             bonusAttacks: {},
             weaponStrikes: {},
+            oppWeaponStrikes: {},
             oppTurnStatBuffs: {},
-            oppPinnedTargets: {},
+            pinnedTargets: {},
             abilityCardsPlayed: 0,
             enemyDownThisTurn: 0,
           }));
@@ -1076,21 +1118,21 @@ export function createGameStore(
         set((s) => {
           const attacksMade = { ...s.attacksMade };
           const bonusAttacks = { ...s.bonusAttacks };
-          const oppPinnedTargets = { ...s.oppPinnedTargets };
-          const heroes = OPP_SLOT_IDS.map((o) => s.opponentBoard[o]).filter((id): id is CardId => !!id);
-          const midnight = heroes.find((id) => RULE.moonrise(s.opponentCards[id]));
+          const pinnedTargets = { ...s.pinnedTargets };
+          const usedActivatedAbilities = { ...s.usedActivatedAbilities };
           for (const src of sources) {
             const id = s.opponentBoard[src];
             if (!id) continue;
             attacksMade[id] = (attacksMade[id] ?? 0) + 1;
+            if (s.oppWeaponStrikes[src]) {
+              usedActivatedAbilities[id] = [...(usedActivatedAbilities[id] ?? []), 'Disruptive Precision'];
+            }
             // Moonrise Ambush: each Daybreak attack grants Midnight a pinned attack.
             const target = s.oppAttackTargets[src];
-            if (midnight && midnight !== id && s.opponentCards[id]?.name.includes('Daybreak Marksman') && target) {
-              bonusAttacks[midnight] = (bonusAttacks[midnight] ?? 0) + 1;
-              oppPinnedTargets[midnight] = s.board[target]!;
-            }
+            const targetId = target ? s.board[target] : null;
+            if (targetId) moonriseGrant(s, 'opponent', id, targetId, { bonusAttacks, pinnedTargets });
           }
-          return { attacksMade, bonusAttacks, oppPinnedTargets };
+          return { attacksMade, bonusAttacks, pinnedTargets, usedActivatedAbilities };
         });
         setTimeout(() => {
           if (!oppActive()) return;
@@ -1129,14 +1171,9 @@ export function createGameStore(
               const oppDamagePopups: Partial<Record<SlotId, number>> = {};
               const destroyingSet = new Set<SlotId>();
               const counters = { ...s.counters };
-              const untargetableTurn = { ...s.untargetableTurn };
-              const attackLockTurn = { ...s.attackLockTurn };
-              const madeExample = new Set(
-                Object.keys(s.usedActivatedAbilities).filter((id) =>
-                  s.usedActivatedAbilities[id]?.includes('Make An Example'),
-                ),
-              );
-              let discards = 0;
+              const acc = newHitRiderAcc(s);
+              let board = s.board;
+              let graveyard = s.graveyard;
               // Resolve each opponent attacker's hit IN ORDER so Armor Bars deplete
               // per hit (a bar absorbs one hit then breaks).
               for (const src of Object.keys(s.oppAttackTargets) as OppSlotId[]) {
@@ -1156,15 +1193,29 @@ export function createGameStore(
                 const bars = currentArmorBars[pid] ?? heroMaxBars(s, 'player', target);
                 const baseDmg = opponentEffectiveStats(s, src).dmg.value;
                 const curHp = currentHp[pid] ?? maxHp;
-                if (attackerId && RULE.hitStealth(atkEq)) untargetableTurn[attackerId] = s.turn + 1;
+                const landed = result.outcome;
+                const rider = (hpDamage: number, killed: boolean) =>
+                  attackerId &&
+                  applyHitRiders(s, acc, { attackerId, atkCard, atkEq, targetId: pid, outcome: landed, hpDamage, killed });
+                // Disruptive Precision: the strike destroys the column's Weapon instead.
+                if (s.oppWeaponStrikes[src]) {
+                  const cSlot = `C${target[1]}` as SlotId;
+                  const wId = board[cSlot];
+                  if (wId && s.cardsById[wId]?.subType === 'Weapon') {
+                    board = { ...board, [cSlot]: null };
+                    graveyard = [...graveyard, wId];
+                    acc.notices.push(`Disruptive Precision: ${s.cardsById[wId]?.name} destroyed`);
+                  }
+                  continue;
+                }
                 // Headhunter-style finishers eliminate outright.
                 if (finisherEliminates(combat, s.cardsById[pid], { outcome: result.outcome, currentHp: curHp, bars })) {
                   if (curHp > 0) {
                     currentHp[pid] = 0;
                     oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + curHp;
                     destroyingSet.add(target);
-                    if (RULE.eliminateDiscard(atkEq)) discards++;
-                  }
+                    rider(curHp, true);
+                  } else rider(0, false);
                   continue;
                 }
                 const skipBars = ignoresArmorBars(combat, result.outcome);
@@ -1177,6 +1228,7 @@ export function createGameStore(
                 // Shell Up: bars still absorb the hit but aren't reduced.
                 if (!skipBars && s.armorLockTurn[pid] !== s.turn) currentArmorBars[pid] = hit.bars;
                 const hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'player', target, src));
+                let killed = false;
                 if (hpDamage > 0) {
                   const cur = currentHp[pid] ?? maxHp;
                   const next = Math.max(0, cur - hpDamage);
@@ -1184,35 +1236,20 @@ export function createGameStore(
                   oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + hpDamage;
                   if (next <= 0) {
                     destroyingSet.add(target);
-                    if (RULE.eliminateDiscard(atkEq)) discards++;
-                  }
-                  if (attackerId && RULE.makeAnExample(atkCard) && !madeExample.has(attackerId)) {
-                    madeExample.add(attackerId);
-                    attackLockTurn[pid] = s.turn + 1;
+                    killed = true;
                   }
                   // "Each time this Hero inflicts damage on an enemy Hero" counters.
                   const ca = attackerId ? counterAbility(s.opponentCards[attackerId]) : null;
                   if (attackerId && ca?.effect.gain === 'inflictDamage') counters[attackerId] = (counters[attackerId] ?? 0) + 1;
                 }
+                rider(hpDamage, killed);
               }
-              const usedActivatedAbilities = { ...s.usedActivatedAbilities };
-              for (const id of madeExample) {
-                const u = usedActivatedAbilities[id] ?? [];
-                if (!u.includes('Make An Example')) usedActivatedAbilities[id] = [...u, 'Make An Example'];
-              }
-              // Anvil: one random player Hand card per elimination.
-              let hand = s.hand;
-              const lost: CardId[] = [];
-              for (let i = 0; i < discards && hand.length; i++) {
-                const c = hand[Math.floor(Math.random() * hand.length)];
-                hand = hand.filter((id) => id !== c);
-                lost.push(c);
-              }
+              const riders = hitRiderPatch({ ...s, board, graveyard }, acc, 'player');
               return {
-                ...(lost.length ? { hand, graveyard: [...s.graveyard, ...lost] } : {}),
-                untargetableTurn,
-                attackLockTurn,
-                usedActivatedAbilities,
+                board,
+                graveyard,
+                ...riders,
+                ...(acc.notices.length ? { notice: makeNotice(acc.notices[acc.notices.length - 1]) } : {}),
                 counters,
                 oppOutcomePopups: popups,
                 oppDamagePopups,
@@ -1321,28 +1358,6 @@ export function createGameStore(
 
       // ---- CPU deck/hand/field primitives (mirrors of the player's) ----------
 
-      const oppDisturb = () =>
-        set((s) =>
-          s.opponentDeck.length
-            ? {
-                opponentDeck: s.opponentDeck.slice(0, -1),
-                opponentReplen: [...s.opponentReplen, s.opponentDeck[s.opponentDeck.length - 1]],
-              }
-            : {},
-        );
-
-      const oppTutor = (sel: DeckCardSelector, count: number) => {
-        const s = get();
-        const picks = tutorPicks(s.opponentDeck, s.opponentCards, sel, count);
-        if (picks.length) {
-          set({
-            opponentDeck: s.opponentDeck.filter((id) => !picks.includes(id)),
-            opponentHand: [...s.opponentHand, ...picks],
-          });
-        }
-        return picks.length;
-      };
-
       const oppSendFromHand = (id: CardId, to: 'graveyard' | 'replen') =>
         set((s) => ({
           opponentHand: s.opponentHand.filter((x) => x !== id),
@@ -1351,271 +1366,51 @@ export function createGameStore(
             : { opponentReplen: [...s.opponentReplen, id] }),
         }));
 
-      /** Destroy a CPU Hero (and its linked Equipment) to the CPU's GY. */
-      const destroyOppHero = (o: OppSlotId) =>
-        set((s) => {
-          const id = s.opponentBoard[o];
-          if (!id) return {};
-          const oc = `OC${o[1]}` as OppCSlotId;
-          const cid = s.opponentCBoard[oc];
-          const currentHp = { ...s.currentHp };
-          const currentArmorBars = { ...s.currentArmorBars };
-          delete currentHp[id];
-          delete currentArmorBars[id];
-          return {
-            opponentBoard: { ...s.opponentBoard, [o]: null },
-            opponentCBoard: cid ? { ...s.opponentCBoard, [oc]: null } : s.opponentCBoard,
-            opponentGraveyard: [...s.opponentGraveyard, id, ...(cid ? [cid] : [])],
-            currentHp,
-            currentArmorBars,
-          };
-        });
-
-      /** Destroy a player Hero (and its linked Equipment) to the player's GY. */
-      const destroyPlayerHero = (a: SlotId) =>
-        set((s) => {
-          const id = s.board[a];
-          if (!id) return {};
-          const c = linkedCSlot(a);
-          const cid = s.board[c];
-          const currentHp = { ...s.currentHp };
-          const currentArmorBars = { ...s.currentArmorBars };
-          const activatedStatBuffs = { ...s.activatedStatBuffs };
-          delete currentHp[id];
-          delete currentArmorBars[id];
-          delete activatedStatBuffs[id];
-          return {
-            board: { ...s.board, [a]: null, ...(cid ? { [c]: null } : {}) },
-            graveyard: [...s.graveyard, id, ...(cid ? [cid] : [])],
-            playerHeroLosses: [...s.playerHeroLosses, { cardId: id, turn: s.turn }],
-            currentHp,
-            currentArmorBars,
-            activatedStatBuffs,
-          };
-        });
-
-      /** Did a CPU card matching `sel` reach its GY last turn? */
-      const oppLostLastTurn = (s: GameState, sel: DeckCardSelector) =>
-        s.opponentGraveyard.some(
-          (id) => (s.oppGySentTurn ?? {})[id] === s.turn - 1 && matchesDeckSelector(s.opponentCards[id], sel),
-        );
-
-      /** Best unequipped CPU ally + top matching Deck Equipment for "equip ally". */
-      const oppEquipAllyTarget = (s: GameState, step: Extract<SpellStep, { kind: 'equipAlly' }>) => {
-        const eqId = step.equip ? tutorPicks(s.opponentDeck, s.opponentCards, step.equip, 1)[0] : undefined;
-        if (!eqId) return null;
-        const allies = OPP_SLOT_IDS.filter((o) => {
-          const id = s.opponentBoard[o];
-          return !!id && !s.opponentCBoard[`OC${o[1]}` as OppCSlotId] && matchesDeckSelector(s.opponentCards[id], step.ally);
-        });
-        if (!allies.length) return null;
-        const o = allies.reduce((a, b) =>
-          heroValue(s.opponentCards[s.opponentBoard[b]!]) > heroValue(s.opponentCards[s.opponentBoard[a]!]) ? b : a,
-        );
-        return { o, eqId };
-      };
-
       /** One visible step of a CPU spell; returning false fizzles the rest. */
       type OppFx = () => boolean | void;
 
-      /** A parsed B-card spell for the CPU as sequenced steps, with the CPU
-       *  making every pick: the most valuable revealed card, its best ally. */
-      const oppSpellFx = (ir: SpellIR): OppFx[] =>
-        ir.steps.map((step): OppFx => () => {
-          if (step.kind === 'draw') {
-            for (let i = 0; i < step.count; i++) drawOpponentCard();
-          } else if (step.kind === 'disturb') oppDisturb();
-          else if (step.kind === 'tutor') oppTutor(step.select, step.count);
-          else if (step.kind === 'requireAllyLostLastTurn') {
-            return oppLostLastTurn(get(), step.select);
-          } else if (step.kind === 'reveal') {
-            const s = get();
-            const n = Math.min(step.count, s.opponentDeck.length);
-            if (n === 0) return;
-            const revealed = s.opponentDeck.slice(s.opponentDeck.length - n);
-            const matches = step.pick ? revealed.filter((id) => matchesDeckSelector(s.opponentCards[id], step.pick!)) : [];
-            const keep = matches.length
-              ? matches.reduce((a, b) => (cardValue(s.opponentCards[b]) > cardValue(s.opponentCards[a]) ? b : a))
-              : null;
-            const rest = revealed.filter((id) => id !== keep);
-            set({
-              opponentDeck: s.opponentDeck.slice(0, s.opponentDeck.length - n),
-              opponentHand: keep ? [...s.opponentHand, keep] : s.opponentHand,
-              ...(step.restTo === 'graveyard'
-                ? { opponentGraveyard: [...s.opponentGraveyard, ...rest] }
-                : { opponentReplen: [...s.opponentReplen, ...rest] }),
-            });
-          } else if (step.kind === 'equipAlly') {
-            const s = get();
-            const t = oppEquipAllyTarget(s, step);
-            if (!t) return false;
-            set({
-              opponentDeck: s.opponentDeck.filter((id) => id !== t.eqId),
-              opponentCBoard: { ...s.opponentCBoard, [`OC${t.o[1]}`]: t.eqId },
-            });
-          }
-        });
-
-      /** Would this spell actually gain the CPU something right now? */
-      const oppSpellUseful = (ir: SpellIR, s: GameState) => {
-        let gain = false;
-        for (const step of ir.steps) {
-          if (step.kind === 'requireAllyLostLastTurn' && !oppLostLastTurn(s, step.select)) return false;
-          if (step.kind === 'draw' && s.opponentDeck.length) gain = true;
-          if (step.kind === 'reveal' && s.opponentDeck.length) gain = true;
-          if (step.kind === 'tutor' && tutorPicks(s.opponentDeck, s.opponentCards, step.select, 1).length) gain = true;
-          if (step.kind === 'equipAlly' && oppEquipAllyTarget(s, step)) gain = true;
-        }
-        return gain;
-      };
-
       /**
        * Decide whether the CPU can (and on Normal/Hard, should) cast B-card
-       * `cardId` in this window. Returns the effect to run once the card's reveal
-       * lands, or null. Main-timed (and Cont.) cards cast in Main, Battle-timed
-       * ones in Battle before attacks are declared. Spells the generic parser
-       * understands resolve through it; the Dictate-only Battle/field spells have
-       * their own handlers.
+       * `cardId` in this window. Returns the effect steps to run once the card's
+       * reveal lands, or null. Main-timed (and Cont.) cards cast in Main,
+       * Battle-timed ones in Battle before attacks are declared. Every spell
+       * resolves through the shared engine (`src/cards/spellEngine.ts`), the same
+       * code the player's casts use, with the CPU making each pick.
        */
       const planOppSpell = (cardId: CardId, window: 'main' | 'battle'): OppFx[] | null => {
         const s = get();
         const card = s.opponentCards[cardId];
         if (!card || card.type !== 'B') return null;
         if (playWindow(card) !== window) return null;
-        const d = cpuDifficulty();
-        const pick = <T,>(xs: T[], value: (x: T) => number): T =>
-          d === 'easy'
-            ? xs[Math.floor(Math.random() * xs.length)]
-            : xs.reduce((a, b) => (value(b) > value(a) ? b : a));
-        const heroAt = (a: SlotId) => {
-          const id = s.board[a];
-          return id ? s.cardsById[id] : undefined;
-        };
-
-        if (card.name === 'Disarm') {
-          const weapons = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).flatMap((a) => {
-            const c = linkedCSlot(a);
-            const id = s.board[c];
-            return id && s.cardsById[id]?.subType === 'Weapon' ? [{ a, c, id }] : [];
-          });
-          if (!weapons.length) return null;
-          const w = pick(weapons, (x) => heroValue(heroAt(x.a)) + equipValue(s.cardsById[x.id]));
-          return [() => {
-            const st = get();
-            if (st.board[w.c] !== w.id) return;
-            set({
-              board: { ...st.board, [w.c]: null },
-              graveyard: [...st.graveyard, w.id],
-              notice: makeNotice(`Disarm destroyed your ${st.cardsById[w.id]?.name ?? 'Weapon'}`),
-            });
-          }];
-        }
-
-        if (card.name === 'Unfortunate Standoff') {
-          const pairs: { o: OppSlotId; a: SlotId; gain: number }[] = [];
-          for (const o of OPP_SLOT_IDS) {
-            const own = s.opponentBoard[o] ? s.opponentCards[s.opponentBoard[o]!] : undefined;
-            if (!own) continue;
-            for (const a of ['A1', 'A2', 'A3', 'A4'] as SlotId[]) {
-              const enemy = heroAt(a);
-              if (!enemy || (enemy.level ?? 1) > (own.level ?? 1)) continue;
-              pairs.push({ o, a, gain: heroValue(enemy) - heroValue(own) });
-            }
-          }
-          if (!pairs.length) return null;
-          const best = pick(pairs, (x) => x.gain);
-          if (d === 'hard' ? best.gain <= 0 : d === 'normal' ? best.gain < -5 : false) return null;
-          return [() => {
-            const st = get();
-            const ownId = st.opponentBoard[best.o];
-            const enemyId = st.board[best.a];
-            if (!ownId || !enemyId) return;
-            destroyPlayerHero(best.a);
-            destroyOppHero(best.o);
-            set({
-              notice: makeNotice(
-                `Unfortunate Standoff destroyed ${st.cardsById[enemyId]?.name} and ${st.opponentCards[ownId]?.name}`,
-              ),
-            });
-          }];
-        }
-
-        if (card.name === 'Ruined Patrol') {
-          const jackal: DeckCardSelector = { cardType: 'A', family: 'Jackal' };
-          if (d !== 'easy' && !tutorPicks(s.opponentDeck, s.opponentCards, jackal, 1).length) return null;
-          return [() => {
-            const st = get();
-            const heroes: CardId[] = [];
-            for (let i = st.opponentDeck.length - 1; i >= 0 && heroes.length < 3; i--) {
-              if (st.opponentCards[st.opponentDeck[i]]?.type === 'A') heroes.push(st.opponentDeck[i]);
-            }
-            // Reveal the top 3 Heroes: the best goes to Replen (back into the Deck
-            // at End), the other two to the GY.
-            const keep = heroes.length
-              ? heroes.reduce((a, b) => (heroValue(st.opponentCards[b]) > heroValue(st.opponentCards[a]) ? b : a))
-              : null;
-            set({
-              opponentDeck: st.opponentDeck.filter((id) => !heroes.includes(id)),
-              opponentGraveyard: [...st.opponentGraveyard, ...heroes.filter((id) => id !== keep)],
-              opponentReplen: keep ? [...st.opponentReplen, keep] : st.opponentReplen,
-            });
-          }, () => {
-            oppTutor(jackal, 1);
-          }, oppDisturb];
-        }
-
-        if (card.name === 'Team Contingency') {
-          const fodder = cheapestHandCard(s, cardId, (c) => c.type === 'A');
-          if (!fodder) return null;
-          const sel: DeckCardSelector = { cardType: 'A', allegiance: s.opponentCards[fodder]?.allegiance };
-          if (!tutorPicks(s.opponentDeck, s.opponentCards, sel, 1).length) return null;
-          return [() => {
-            if (!get().opponentHand.includes(fodder)) return false;
-            oppSendFromHand(fodder, 'graveyard');
-          }, () => {
-            oppTutor(sel, 1);
-          }, oppDisturb];
-        }
-
-        if (card.name === 'Alliance of Zero') {
-          const lastTurn = s.opponentGraveyard.filter((id) => {
-            const c = s.opponentCards[id];
-            return c?.type === 'A' && c.allegiance === 'Dictate' && (s.oppGySentTurn ?? {})[id] === s.turn - 1;
-          });
-          const zero = s.opponentHand.filter(
-            (id) => id !== cardId && s.opponentCards[id]?.type === 'A' && s.opponentCards[id].name.includes('Zero'),
-          );
-          if (!lastTurn.length || !zero.length) return null;
-          const back = pick(lastTurn, (id) => heroValue(s.opponentCards[id]));
-          const send = zero.reduce((a, b) => (heroValue(s.opponentCards[b]) < heroValue(s.opponentCards[a]) ? b : a));
-          if (d !== 'easy' && heroValue(s.opponentCards[back]) <= heroValue(s.opponentCards[send])) return null;
-          return [() => {
-            const st = get();
-            if (!st.opponentGraveyard.includes(back) || !st.opponentHand.includes(send)) return false;
-            set({
-              opponentGraveyard: [...st.opponentGraveyard.filter((id) => id !== back), send],
-              opponentHand: [...st.opponentHand.filter((id) => id !== send), back],
-            });
-          }];
-        }
-
         const ir = parseSpell(card.effect);
         if (!ir) return null;
         // Never waste a card that would do nothing (any difficulty).
         if (abilityCardUnusable(s, card, 'opponent')) return null;
+        const d = cpuDifficulty();
+        if (!cpuSpellWorthIt(s, 'opponent', ir, cardId, d)) return null;
         let costPick: CardId | null = null;
         if (ir.cost) {
           costPick = cheapestHandCard(s, cardId, (c) => !ir.cost!.heroOnly || c.type === 'A');
           if (!costPick) return null;
         }
-        if (d !== 'easy' && !oppSpellUseful(ir, s)) return null;
         const pay: OppFx[] = costPick
           ? [() => {
               if (!get().opponentHand.includes(costPick!)) return false;
               oppSendFromHand(costPick!, ir.cost!.to);
             }]
           : [];
-        return [...pay, ...oppSpellFx(ir)];
+        let memo: SpellMemo = {};
+        const steps = ir.steps.map((step): OppFx => () => {
+          let r = beginStep(get(), 'opponent', step, memo);
+          for (;;) {
+            memo = r.memo;
+            set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${card.name} ${r.log}`) } : {}) });
+            if (r.fizzle) return false;
+            if (!r.choice) return;
+            r = finishStep(get(), 'opponent', step, cpuSpellPick(get(), 'opponent', r.choice, d, ir), memo);
+          }
+        });
+        return [...pay, ...steps];
       };
 
       /** Cast the first B-card the CPU wants this window into an open OB slot:
@@ -1636,16 +1431,7 @@ export function createGameStore(
           }));
           revealOppCard(cardId);
           // Overpower: each Ability Card the CPU activates gives +30 ACC this turn.
-          set((st) => {
-            const buffs = { ...st.oppTurnStatBuffs };
-            for (const o of OPP_SLOT_IDS) {
-              const hid = st.opponentBoard[o];
-              if (hid && RULE.overpower(st.opponentCards[hid])) {
-                buffs[hid] = { ...buffs[hid], acc: (buffs[hid]?.acc ?? 0) + 30 };
-              }
-            }
-            return { oppTurnStatBuffs: buffs };
-          });
+          set((st) => overpowerPatch(st, 'opponent'));
           const runStep = (i: number) => {
             if (!oppActive() || get().winner) return;
             if (i >= fx.length || fx[i]() === false) {
@@ -1754,9 +1540,6 @@ export function createGameStore(
         next(0);
       };
 
-      const oppUniqueClash = (s: GameState, c: Card | undefined) =>
-        !!c?.unique && OPP_SLOT_IDS.some((o) => s.opponentCards[s.opponentBoard[o] ?? '']?.name === c.name);
-
       /** Normal Set `id` (already removed from its pile) into CPU slot `o`. */
       const oppPlaceHero = (id: CardId, o: OppSlotId) => {
         set((st) => ({ opponentBoard: { ...st.opponentBoard, [o]: id }, oppSummon: { cardId: id, slotId: o } }));
@@ -1764,80 +1547,49 @@ export function createGameStore(
         oppSetQueue.push({ cardId: id, kind: 'normal' });
       };
 
-      /** The on-Set triggers a CPU Hero fires for this Set. Optional ones only
-       *  on Normal/Hard; mandatory ones always. */
+      /** The on-Set (and used-as-material) triggers a CPU Hero fires for this
+       *  Set, resolved through the shared On-Set engine. Optional ones only on
+       *  Normal/Hard; mandatory ones always. */
       const oppOnSetAbilities = (cardId: CardId, kind: SetKind, materials: CardId[]): OppAbility[] => {
         const s = get();
-        const card = s.opponentCards[cardId];
-        if (!card) return [];
-        const smart = cpuDifficulty() !== 'easy';
+        const d = cpuDifficulty();
+        const smart = d !== 'easy';
         const out: OppAbility[] = [];
-        const has = (re: RegExp) => card.abilities?.some((a) => re.test(a));
-        if (kind === 'normal' && has(/^Supply Disruption:/) && s.hand.length) {
-          out.push({ cardId, name: 'Supply Disruption', fx: [() => {
+        const say = (name: string, r: OnSetResult) => (r.log ? { notice: makeNotice(`${name} — ${r.log}`) } : {});
+        const slot = slotOfHero(s, 'opponent', cardId);
+        for (const { ir } of onSetTriggers(s, 'opponent', cardId, kind)) {
+          if (ir.optional && !smart) continue;
+          if (onSetNeedsPick(ir)) {
+            if (!onSetOptions(s, 'opponent', ir).length) continue;
+            out.push({ cardId, name: ir.name, fx: [() => {
+              const st = get();
+              const options = onSetOptions(st, 'opponent', ir);
+              if (!options.length) return false;
+              const r = applyOnSetPick(st, 'opponent', ir, cpuOnSetPick(st, 'opponent', ir, options, d));
+              if (!r.applied) return false;
+              set({ ...r.patch, ...say(ir.name, r) });
+            }] });
+            continue;
+          }
+          if (!slot || !onSetAutoUsable(s, 'opponent', slot, ir, materials.length)) continue;
+          out.push({ cardId, name: ir.name, fx: [() => {
             const st = get();
-            if (!st.hand.length) return false;
-            const id = st.hand[Math.floor(Math.random() * st.hand.length)];
-            set({ hand: st.hand.filter((x) => x !== id), replen: [...st.replen, id],
-              notice: makeNotice(`Supply Disruption — ${st.cardsById[id]?.name} sent to Replen`) });
+            const sl = slotOfHero(st, 'opponent', cardId);
+            if (!sl) return false;
+            const r = applyOnSetAuto(st, 'opponent', sl, ir, materials.length);
+            if (!r.applied) return false;
+            set({ ...r.patch, ...say(ir.name, r) });
+            for (let i = 0; i < (r.draw ?? 0); i++) drawOpponentCard();
           }] });
         }
-        if ((kind === 'normal' || kind === 'replen') && smart && has(/^Field Disruption:/)) {
-          const eq = (['C1', 'C2', 'C3', 'C4'] as SlotId[]).filter((c) => s.board[c]);
-          if (eq.length) {
-            out.push({ cardId, name: 'Field Disruption', fx: [() => {
+        if (smart) {
+          for (const hit of materialTriggers(s, 'opponent', cardId, kind, materials)) {
+            out.push({ cardId: hit.cardId, name: hit.ir.name, fx: [() => {
               const st = get();
-              const live = (['C1', 'C2', 'C3', 'C4'] as SlotId[]).filter((c) => st.board[c]);
-              if (!live.length) return false;
-              const c = live.reduce((a, b) =>
-                equipValue(st.cardsById[st.board[b]!]) > equipValue(st.cardsById[st.board[a]!]) ? b : a);
-              const id = st.board[c]!;
-              set({ board: { ...st.board, [c]: null }, replen: [...st.replen, id],
-                notice: makeNotice(`Field Disruption — ${st.cardsById[id]?.name} sent to Replen`) });
-            }] });
-          }
-        }
-        if (kind === 'commit' && has(/^Domination:/)) {
-          const normals = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).filter(
-            (a) => s.board[a] && !isSpecialHero(s.cardsById[s.board[a]!]),
-          );
-          if (normals.length) {
-            out.push({ cardId, name: 'Domination', fx: [() => {
-              const st = get();
-              const live = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).filter(
-                (a) => st.board[a] && !isSpecialHero(st.cardsById[st.board[a]!]),
-              );
-              for (const a of live) destroyPlayerHero(a);
-              set({ notice: makeNotice(`Domination — ${live.length} Normal Hero${live.length === 1 ? '' : 'es'} destroyed`) });
-            }] });
-          }
-        }
-        if (smart && has(/^Reclaim Ops:/)) {
-          const spell = s.opponentGraveyard.find((id) => s.opponentCards[id]?.type === 'B');
-          if (spell) {
-            out.push({ cardId, name: 'Reclaim Ops', fx: [() => {
-              const st = get();
-              const id = st.opponentGraveyard.find((x) => st.opponentCards[x]?.type === 'B');
-              if (!id) return false;
-              set({ opponentGraveyard: st.opponentGraveyard.filter((x) => x !== id),
-                opponentHand: [...st.opponentHand, id] });
-            }] });
-          }
-        }
-        if (kind === 'replen' && smart && card.name.includes('Jackal')) {
-          for (const m of materials) {
-            if (!RULE.shadowHack(s.opponentCards[m]) || !s.deck.length) continue;
-            out.push({ cardId: m, name: 'Shadow Hack', fx: [() => {
-              const st = get();
-              if (!st.opponentReplen.includes(m)) return false;
-              set({ opponentReplen: st.opponentReplen.filter((x) => x !== m),
-                opponentGraveyard: [...st.opponentGraveyard, m] });
-            }, () => {
-              const st = get();
-              if (!st.deck.length) return false;
-              const top = st.deck[st.deck.length - 1];
-              set({ deck: st.deck.slice(0, -1), replen: [...st.replen, top],
-                notice: makeNotice('Shadow Hack — your top card was sent to Replen') });
+              if (!materialTriggers(st, 'opponent', cardId, kind, [hit.cardId]).length) return false;
+              const r = applyMaterialTrigger(st, 'opponent', hit);
+              if (!r.applied) return false;
+              set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${hit.ir.name} — your ${r.log}`) } : {}) });
             }] });
           }
         }
@@ -1854,120 +1606,20 @@ export function createGameStore(
         setTimeout(() => runOppAbilities(list, done), OPP_PLAY_STEP_MS);
       };
 
-      /** The next once-per-turn activated ability the CPU (Normal/Hard) wants. */
+      /** The next once-per-turn activated ability the CPU (Normal/Hard) wants,
+       *  resolved through the shared activation engine. */
       const planOppActivation = (): OppAbility | null => {
         const s = get();
-        const d = cpuDifficulty();
-        if (d === 'easy') return null;
-        const used = (id: CardId, name: string) => (s.usedActivatedAbilities[id] ?? []).includes(name);
-        const heroes = OPP_SLOT_IDS.flatMap((o) => {
-          const id = s.opponentBoard[o];
-          return id && s.opponentCards[id] ? [{ o, id, card: s.opponentCards[id] }] : [];
-        });
-        const can = (o: OppSlotId) => heroCanAttack(s, 'opponent', o);
-        const hasAbility = (c: Card, n: string) => c.abilities?.some((a) => a.startsWith(`${n}:`));
-        const fodderFor = (selfId: CardId, extra: (c: Card) => boolean = () => true) => {
-          const pool = heroes.filter((h) => h.id !== selfId && extra(h.card) && (!can(h.o) || (h.card.level ?? 1) <= 1));
-          return pool.length ? pool.reduce((a, b) => (heroValue(b.card) < heroValue(a.card) ? b : a)) : null;
-        };
-        const mark = (id: CardId, name: string) =>
-          set((st) => ({ usedActivatedAbilities: { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), name] } }));
-        const accBuff = (id: CardId, amt: number) =>
-          set((st) => ({ oppTurnStatBuffs: { ...st.oppTurnStatBuffs, [id]: { ...st.oppTurnStatBuffs[id], acc: (st.oppTurnStatBuffs[id]?.acc ?? 0) + amt } } }));
-        const addAttacks = (id: CardId, n: number) =>
-          set((st) => ({ bonusAttacks: { ...st.bonusAttacks, [id]: (st.bonusAttacks[id] ?? 0) + n } }));
-        const discard = (id: CardId): OppFx => () => {
-          if (!get().opponentHand.includes(id)) return false;
-          oppSendFromHand(id, 'graveyard');
-        };
-        const openSlot = OPP_SLOT_IDS.find((o) => !s.opponentBoard[o]);
-
-        for (const h of heroes) {
-          const { id, card, o } = h;
-          const wrap = (name: string, fx: OppFx[]): OppAbility => {
-            mark(id, name);
-            return { cardId: id, name, fx };
-          };
-          if (hasAbility(card, 'Wasteland Deadeye') && !used(id, 'Wasteland Deadeye') && can(o)) {
-            const cost = cheapestHandCard(s, id);
-            if (cost && (d === 'hard' || s.opponentHand.length >= 3)) {
-              return wrap('Wasteland Deadeye', [discard(cost), () => accBuff(id, 30)]);
-            }
-          }
-          if (hasAbility(card, 'Sunrise Ambush') && !used(id, 'Sunrise Ambush') && can(o) &&
-              heroes.some((x) => x.card.name === 'Midnight Marksman')) {
-            const n = Math.min(d === 'hard' ? 2 : 1, s.opponentHand.length - 1);
-            if (n >= 1) {
-              const picks = [...s.opponentHand].sort(
-                (a, b) => cardValue(s.opponentCards[a]) - cardValue(s.opponentCards[b])).slice(0, n);
-              return wrap('Sunrise Ambush', [...picks.map(discard), () => addAttacks(id, n)]);
-            }
-          }
-          if (hasAbility(card, 'By Any Means') && !used(id, 'By Any Means') && can(o)) {
-            const f = fodderFor(id, (c) => c.allegiance === 'Dictate');
-            if (f) {
-              return wrap('By Any Means', [() => {
-                const st = get();
-                if (st.opponentBoard[f.o] !== f.id) return false;
-                const oc = `OC${f.o[1]}` as OppCSlotId;
-                const cid = st.opponentCBoard[oc];
-                set({ opponentBoard: { ...st.opponentBoard, [f.o]: null },
-                  opponentCBoard: cid ? { ...st.opponentCBoard, [oc]: null } : st.opponentCBoard,
-                  opponentReplen: [...st.opponentReplen, f.id, ...(cid ? [cid] : [])] });
-              }, () => addAttacks(id, 1)]);
-            }
-          }
-          if (hasAbility(card, 'Armored Aggro') && !used(id, 'Armored Aggro')) {
-            const max = opponentEffectiveStats(s, o).hp.value;
-            const f = fodderFor(id);
-            if (f && (s.currentHp[id] ?? max) >= max * 0.6 && heroes.length >= 3) {
-              return wrap('Armored Aggro', [() => {
-                if (get().opponentBoard[f.o] !== f.id) return false;
-                destroyOppHero(f.o);
-              }, () => set({ oppForcedTarget: { cardId: id, turn: get().turn + 1 },
-                notice: makeNotice(`Armored Aggro — you must target ${card.name} next turn`) })]);
-            }
-          }
-          if (hasAbility(card, 'Continuation') && !used(id, 'Continuation')) {
-            const deck = s.opponentDeck;
-            let top: CardId | undefined;
-            for (let i = deck.length - 1; i >= 0; i--) {
-              const c = s.opponentCards[deck[i]];
-              if (c?.type === 'A' && isSpecialHero(c) && c.name.includes('Zero') && c.name !== card.name) { top = deck[i]; break; }
-            }
-            if (top && heroValue(s.opponentCards[top]) > heroValue(card) && !oppUniqueClash(s, s.opponentCards[top])) {
-              const tid = top;
-              return wrap('Continuation', [() => {
-                if (get().opponentBoard[o] !== id) return false;
-                destroyOppHero(o);
-              }, () => {
-                const st = get();
-                if (!st.opponentDeck.includes(tid) || st.opponentBoard[o]) return false;
-                set({ opponentDeck: st.opponentDeck.filter((x) => x !== tid) });
-                oppPlaceHero(tid, o);
-              }, oppDisturb]);
-            }
-          }
-          if (hasAbility(card, 'Dictate Call-In') && !used(id, 'Dictate Call-In') && openSlot && s.opponentDeck.length >= 3) {
-            return wrap('Dictate Call-In', [() => {
-              const st = get();
-              const n = Math.min(3, st.opponentDeck.length);
-              const revealed = st.opponentDeck.slice(st.opponentDeck.length - n);
-              const slot = OPP_SLOT_IDS.find((x) => !st.opponentBoard[x]);
-              const hits = revealed.filter((x) => {
-                const c = st.opponentCards[x];
-                return c?.type === 'A' && c.allegiance === 'Dictate' && !isSpecialHero(c) && !oppUniqueClash(st, c);
-              });
-              const keep = slot && hits.length
-                ? hits.reduce((a, b) => (heroValue(st.opponentCards[b]) > heroValue(st.opponentCards[a]) ? b : a))
-                : null;
-              set({ opponentDeck: st.opponentDeck.slice(0, st.opponentDeck.length - n),
-                opponentReplen: [...st.opponentReplen, ...revealed.filter((x) => x !== keep)] });
-              if (keep && slot) oppPlaceHero(keep, slot);
-            }]);
-          }
-        }
-        return null;
+        const plan = cpuActivationPlan(s, 'opponent', cpuDifficulty());
+        if (!plan) return null;
+        const { sourceId, ir, costIds, targetIds } = plan;
+        const name = s.opponentCards[sourceId]?.name ?? ir.name;
+        return { cardId: sourceId, name: ir.name, fx: [() => {
+          const r = applyActivation(get(), 'opponent', sourceId, ir, costIds, targetIds);
+          if (!r.applied) return false;
+          set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${name} — ${ir.name}: ${r.log}`) } : {}) });
+          if (r.setHero) oppPlaceHero(r.setHero.cardId, r.setHero.slot as OppSlotId);
+        }] };
       };
 
       /**
@@ -2088,10 +1740,15 @@ export function createGameStore(
           turnStatBuffs: {},
           attacksMade: {},
           bonusAttacks: {},
-          oppPinnedTargets: {},
+          pinnedTargets: {},
+          enemyDownThisTurn: 0,
           // CPU once-per-turn abilities refresh as its turn starts.
           usedActivatedAbilities: Object.fromEntries(
             Object.entries(s.usedActivatedAbilities).filter(([id]) => !s.opponentCards[id]),
+          ),
+          // CPU debuffs on player Heroes ran through the player's turn.
+          enemyStatDebuffs: Object.fromEntries(
+            Object.entries(s.enemyStatDebuffs).filter(([id]) => !s.cardsById[id]),
           ),
           phase: 'draw',
           phaseAnnounce: s.phaseAnnounce + 1,
@@ -2120,121 +1777,27 @@ export function createGameStore(
     };
 
     /**
-     * Pay an activated ability's cost and apply its effect (Phase 8). Shared by
-     * the immediate path (no picks) and the selection modal. A moved card glides
-     * to its pile first; the source Hero's showcase follows.
+     * Pay a player activated ability's cost and apply its effect through the
+     * shared activation engine. A moved card glides to its pile first; the
+     * source Hero's showcase follows. Returns false if the picks were illegal.
      */
-    const finishActivation = (
-      sourceId: CardId,
-      ir: AbilityIR,
-      costCardId: CardId | null,
-      targetIds: CardId[],
-    ) => {
+    const finishActivation = (sourceId: CardId, ir: AbilityIR, costIds: CardId[], targetIds: CardId[]): boolean => {
       const s = get();
-      const targetId = targetIds[0] ?? null;
-      let { hand, replen, graveyard, deck } = s;
-      let movedCard = false;
-      const cost = ir.cost;
-      if (cost) {
-        switch (cost.kind) {
-          case 'sendHandToReplen':
-          case 'discardHand':
-            if (!costCardId || !hand.includes(costCardId)) return;
-            hand = hand.filter((id) => id !== costCardId);
-            if (cost.kind === 'sendHandToReplen') replen = [...replen, costCardId];
-            else graveyard = [...graveyard, costCardId];
-            movedCard = true;
-            break;
-          case 'sendReplenToGraveyard':
-            if (!costCardId || !replen.includes(costCardId)) return;
-            replen = replen.filter((id) => id !== costCardId);
-            graveyard = [...graveyard, costCardId];
-            movedCard = true;
-            break;
-          case 'discardDeckTop': {
-            if (deck.length === 0) return;
-            const topId = deck[deck.length - 1];
-            deck = deck.slice(0, -1);
-            graveyard = [...graveyard, topId];
-            movedCard = true;
-            break;
-          }
-          default:
-            return;
-        }
-      }
-
-      let { activatedStatBuffs, turnStatBuffs, currentHp, enemyStatDebuffs, forcedTarget } = s;
-      const addBuff = (
-        map: GameState['activatedStatBuffs'],
-        id: CardId,
-        stat: 'hp' | 'dmg' | 'acc',
-        amount: number,
-      ) => {
-        const prev = map[id] ?? {};
-        return { ...map, [id]: { ...prev, [stat]: (prev[stat] ?? 0) + amount } };
-      };
-      const e = ir.effect;
-      switch (e.kind) {
-        case 'selfStatBuff':
-          if (e.stat === 'armor') break;
-          if (ir.duration === 'endOfTurn') turnStatBuffs = addBuff(turnStatBuffs, sourceId, e.stat, e.amount);
-          else activatedStatBuffs = addBuff(activatedStatBuffs, sourceId, e.stat, e.amount);
-          break;
-        case 'targetStatBuff':
-          if (!targetId || e.stat === 'armor') break;
-          activatedStatBuffs = addBuff(activatedStatBuffs, targetId, e.stat, e.amount);
-          break;
-        case 'healTarget': {
-          if (!targetId) break;
-          const slot = (Object.keys(s.board) as SlotId[]).find((k) => s.board[k] === targetId);
-          if (!slot) break;
-          const maxHp = effectiveStats(s, slot).hp.value;
-          const cur = currentHp[targetId] ?? maxHp;
-          currentHp = { ...currentHp, [targetId]: Math.min(maxHp, cur + e.amount) };
-          break;
-        }
-        case 'recoverFromGraveyard':
-          if (!targetId || !graveyard.includes(targetId)) break;
-          graveyard = graveyard.filter((id) => id !== targetId);
-          replen = [...replen, targetId];
-          movedCard = true;
-          break;
-        case 'enemyStatDebuff':
-          if (e.stat === 'armor') break;
-          for (const id of targetIds) enemyStatDebuffs = addBuff(enemyStatDebuffs, id, e.stat, e.amount);
-          break;
-        case 'forceTarget':
-          forcedTarget = sourceId;
-          break;
-        case 'armorBarsLock':
-          set({ armorLockTurn: { ...s.armorLockTurn, [sourceId]: s.turn + 1 } });
-          break;
-        default:
-          break;
-      }
-
-      const usedNames = s.usedActivatedAbilities[sourceId] ?? [];
-      set({
-        hand,
-        replen,
-        graveyard,
-        deck,
-        activatedStatBuffs,
-        turnStatBuffs,
-        currentHp,
-        enemyStatDebuffs,
-        forcedTarget,
-        usedActivatedAbilities: { ...s.usedActivatedAbilities, [sourceId]: [...usedNames, ir.name] },
-        abilityTargeting: null,
-      });
+      const r = applyActivation(s, 'player', sourceId, ir, costIds, targetIds);
+      if (!r.applied) return false;
+      set({ ...r.patch, abilityTargeting: null, ...(r.log ? { notice: makeNotice(`${ir.name}: ${r.log}`) } : {}) });
+      const sentReplen = (r.patch.replen ?? s.replen).filter((id) => !s.replen.includes(id) && !s.hand.includes(id) && !s.deck.includes(id));
+      if (sentReplen.length) scheduleOnSentPrompt(sentReplen, 'replen');
+      if (r.setHero) commitPlacement(r.setHero.cardId, 'A', r.setHero.slot as SlotId);
       const showcase = () => {
-        set((st) => ({ ...st, abilityShowcase: { cardId: sourceId, abilityName: ir.name } }));
+        if (!Object.values(get().board).includes(sourceId)) return;
+        set({ abilityShowcase: { cardId: sourceId, abilityName: ir.name } });
         scheduleShowcaseClear(sourceId);
       };
       // Let a moved card's glide read before the source Hero's showcase pops.
-      if (movedCard) setTimeout(showcase, ABILITY_COST_SEND_MS);
+      if (r.movedCard) setTimeout(showcase, ABILITY_COST_SEND_MS);
       else showcase();
+      return true;
     };
 
     /** Fire a showcase for an On-Set ability that just resolved. */
@@ -2243,95 +1806,41 @@ export function createGameStore(
       scheduleShowcaseClear(cardId);
     };
 
+    /** Show an engine On-Set result for the player; false if nothing happened. */
+    const applyPlayerOnSet = (r: OnSetResult, cardId: CardId, abilityName: string) => {
+      if (r.notice) set({ notice: makeNotice(r.notice) });
+      if (!r.applied) return false;
+      set(r.patch);
+      if (r.draw) drawStaggered(r.draw);
+      showOnSet(cardId, abilityName);
+      return true;
+    };
+
     /**
      * Resolve a just-Set Hero's On-Set abilities for how it was Set (Normal /
-     * Replen / Commit). Automatic effects apply immediately; the first effect
-     * that needs a pick opens `onSetChoice` (optional — the player may skip).
-     * Player turn only. Forward Intel (deck reorder) is parsed but inert.
+     * Replen / Commit) through the shared On-Set engine. Automatic effects apply
+     * immediately; the first effect that needs a pick opens `onSetChoice`
+     * (optional — the player may skip). Then a material's used-as-material
+     * trigger (Shadow Hack) asks yes/no. Player turn only. Forward Intel (deck
+     * reorder) is parsed but inert.
      */
-    const runOnSetTriggers = (cardId: CardId, slotId: SlotId, info: { kind: SetKind; materials: number }) => {
+    const runOnSetTriggers = (cardId: CardId, slotId: SlotId, info: SetInfo) => {
       if (get().activePlayer !== 'player') return;
-      for (const { abilityIndex, ir } of onSetAbilities(get().cardsById[cardId], info.kind)) {
+      for (const { abilityIndex, ir } of onSetTriggers(get(), 'player', cardId, info.kind)) {
         const s = get();
         if (s.board[slotId] !== cardId) return;
-        const e = ir.effect;
-        if (onSetNeedsChoice(ir)) {
+        if (onSetNeedsPick(ir)) {
           if (s.onSetChoice) continue;
-          const options = onSetChoiceOptions(ir, {
-            cardsById: s.cardsById,
-            graveyard: s.graveyard,
-            opponentCards: s.opponentCards,
-            opponentEquipment: Object.values(s.opponentCBoard).filter((id): id is CardId => Boolean(id)),
-          });
-          if (options.length) {
-            set({ onSetChoice: { sourceCardId: cardId, abilityIndex, abilityName: ir.name, options } });
-          }
+          const options = onSetOptions(s, 'player', ir);
+          if (options.length) set({ onSetChoice: { sourceCardId: cardId, abilityIndex, abilityName: ir.name, options } });
           continue;
         }
-        if (e.kind === 'draw') {
-          if (s.deck.length === 0) continue;
-          drawStaggered(e.count);
-          showOnSet(cardId, ir.name);
-        } else if (e.kind === 'opponentHandToReplen') {
-          const hand = [...s.opponentHand];
-          const sent: CardId[] = [];
-          for (let i = 0; i < e.count && hand.length; i++) {
-            sent.push(hand.splice(Math.floor(Math.random() * hand.length), 1)[0]);
-          }
-          if (!sent.length) continue;
-          set({ opponentHand: hand, opponentReplen: [...s.opponentReplen, ...sent] });
-          showOnSet(cardId, ir.name);
-        } else if (e.kind === 'equipFromDeck') {
-          const cSlot = linkedCSlot(slotId);
-          if (s.board[cSlot]) continue;
-          let idx = -1;
-          for (let i = s.deck.length - 1; i >= 0; i--) {
-            const c = s.cardsById[s.deck[i]];
-            if (c?.type === 'C' && c.subType === e.subType) {
-              idx = i;
-              break;
-            }
-          }
-          if (idx < 0) {
-            set({ notice: makeNotice('No applicable cards available') });
-            continue;
-          }
-          const eqId = s.deck[idx];
-          set({
-            deck: s.deck.filter((_, i) => i !== idx),
-            board: { ...s.board, [cSlot]: eqId },
-          });
-          if (e.disturb) get().disturbDeck();
-          showOnSet(cardId, ir.name);
-        } else if (e.kind === 'destroyEnemyNormalHeroes') {
-          const enemies = OPP_SLOT_IDS.flatMap((slot) => {
-            const id = s.opponentBoard[slot];
-            const card = id ? s.opponentCards[id] : undefined;
-            return id && card ? [{ slot, card, hp: s.currentHp[id] ?? card.hp ?? 0 }] : [];
-          });
-          const victims = dominationVictims(enemies, e.upToMaterials ? info.materials : Infinity);
-          if (!victims.length) continue;
-          const opponentBoard = { ...s.opponentBoard };
-          const opponentCBoard = { ...s.opponentCBoard };
-          const opponentGraveyard = [...s.opponentGraveyard];
-          const currentHp = { ...s.currentHp };
-          const currentArmorBars = { ...s.currentArmorBars };
-          for (const slot of victims) {
-            const id = opponentBoard[slot]!;
-            opponentBoard[slot] = null;
-            opponentGraveyard.push(id);
-            delete currentHp[id];
-            delete currentArmorBars[id];
-            const ocSlot = `OC${slot[1]}` as OppCSlotId;
-            const ocId = opponentCBoard[ocSlot];
-            if (ocId) {
-              opponentCBoard[ocSlot] = null;
-              opponentGraveyard.push(ocId);
-            }
-          }
-          set({ opponentBoard, opponentCBoard, opponentGraveyard, currentHp, currentArmorBars });
-          showOnSet(cardId, ir.name);
-        }
+        applyPlayerOnSet(applyOnSetAuto(s, 'player', slotId, ir, info.materials), cardId, ir.name);
+      }
+      const st = get();
+      const hit = materialTriggers(st, 'player', cardId, info.kind, info.materialIds ?? [])[0];
+      if (hit && !st.abilityPrompt && !st.onSetChoice) {
+        set({ abilityPrompt: { cardId: hit.cardId, abilityIndex: hit.abilityIndex, abilityName: hit.ir.name } });
       }
     };
 
@@ -2339,61 +1848,31 @@ export function createGameStore(
      *  just-sent Hero whose ability triggers for that pile. Only prompts on the
      *  player's turn (a player choice) and never stacks over an open prompt or a
      *  card that has since left the pile. */
+    /** Apply one engine step result for the player; false when the spell stops. */
+    const applyPlayerStep = (r: StepResult, cardId: CardId) => {
+      const text = r.log ? `${get().cardsById[cardId]?.name ?? 'Ability'} ${r.log}` : r.notice;
+      set({ ...r.patch, ...(text ? { notice: makeNotice(text) } : {}) });
+      if (r.sent) scheduleOnSentPrompt(r.sent.ids, r.sent.to);
+      return !r.fizzle;
+    };
+
     /** Resolve a parsed B-card spell's steps in order from `from` (cost already
-     *  paid). A step needing a pick pauses on `spellChoice`; `resolveSpellChoice`
-     *  resumes at the next step. A failed condition / no legal target fizzles. */
-    const runSpellSteps = (ir: SpellIR, cardId: CardId, from = 0) => {
+     *  paid) through the shared spell engine. A step needing a pick pauses on
+     *  `spellChoice`; `resolveSpellChoice` resumes at the next step. A failed
+     *  condition / no legal target fizzles. */
+    const runSpellSteps = (ir: SpellIR, cardId: CardId, from = 0, memo: SpellMemo = {}) => {
       for (let i = from; i < ir.steps.length; i++) {
         const step = ir.steps[i];
-        if (step.kind === 'draw') drawStaggered(step.count);
-        else if (step.kind === 'disturb') get().disturbDeck();
-        else if (step.kind === 'requireAllyLostLastTurn') {
-          const s = get();
-          const lost = s.playerHeroLosses.some(
-            (l) => l.turn === s.turn - 1 && matchesDeckSelector(s.cardsById[l.cardId], step.select),
-          );
-          if (!lost) return;
-        } else if (step.kind === 'reveal') {
-          const s = get();
-          const n = Math.min(step.count, s.deck.length);
-          if (n === 0) continue;
-          // The deck end is the top; list the revealed cards top-first.
-          const revealed = s.deck.slice(s.deck.length - n).reverse();
-          const deck = s.deck.slice(0, s.deck.length - n);
-          const options = revealed.filter((id) => matchesDeckSelector(s.cardsById[id], step.pick!));
-          if (options.length === 0) {
-            set({ notice: makeNotice('No applicable cards revealed') });
-            set(step.restTo === 'graveyard'
-              ? { deck, graveyard: [...s.graveyard, ...revealed] }
-              : { deck, replen: [...s.replen, ...revealed] });
-            continue;
-          }
-          set({
-            deck,
-            spellChoice: { sourceCardId: cardId, stepIndex: i, kind: 'reveal', prompt: 'Add 1 revealed card to your Hand', options, revealed },
-          });
+        if (step.kind === 'draw') {
+          drawStaggered(step.count);
+          continue;
+        }
+        const r = beginStep(get(), 'player', step, memo);
+        if (!applyPlayerStep(r, cardId)) return;
+        memo = r.memo;
+        if (r.choice) {
+          set({ spellChoice: { sourceCardId: cardId, stepIndex: i, ...r.choice, memo } });
           return;
-        } else if (step.kind === 'equipAlly') {
-          const s = get();
-          const hasEquip = s.deck.some((id) => matchesDeckSelector(s.cardsById[id], step.equip!));
-          const options = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).flatMap((slot) => {
-            const id = s.board[slot];
-            return id && !s.board[linkedCSlot(slot)] && matchesDeckSelector(s.cardsById[id], step.ally) ? [id] : [];
-          });
-          if (!hasEquip || options.length === 0) {
-            set({ notice: makeNotice('No applicable cards available') });
-            return;
-          }
-          set({ spellChoice: { sourceCardId: cardId, stepIndex: i, kind: 'equipAlly', prompt: 'Select 1 Hero to equip', options } });
-          return;
-        } else {
-          const s = get();
-          const picks = tutorPicks(s.deck, s.cardsById, step.select, step.count);
-          if (picks.length === 0) {
-            set({ notice: makeNotice('No applicable cards available') });
-            continue;
-          }
-          set({ deck: s.deck.filter((id) => !picks.includes(id)), hand: [...s.hand, ...picks] });
         }
       }
     };
@@ -2600,6 +2079,7 @@ export function createGameStore(
           cardId: pending.cardId,
           setKind: toGraveyard ? 'commit' : 'replen',
           materials: materialSlots.length,
+          materialIds: materialSlots.map((a) => s.board[a]!),
           ...(setTurnAttack ? { setTurnAttack: true } : {}),
           ...(keep ? { keptEquip: keep } : {}),
         },
@@ -2620,6 +2100,7 @@ export function createGameStore(
       commitPlacement(pending.cardId, 'A', slotId, {
         kind: pending.setKind ?? 'replen',
         materials: pending.materials ?? 0,
+        materialIds: pending.materialIds ?? [],
       });
       const kept = pending.keptEquip;
       if (kept) {
@@ -2667,54 +2148,47 @@ export function createGameStore(
 
     activateAbility: (cardId, abilityIndex) => {
       const s = get();
-      // Gate: player's Main phase, card on the player's own A-board.
-      if (s.activePlayer !== 'player' || s.phase !== 'main') return;
-      if (!playerBoardHeroes(s).some((c) => c.id === cardId)) return;
+      if (s.activePlayer !== 'player' || s.phase !== 'main' || s.abilityTargeting) return;
       const card = s.cardsById[cardId];
-      if (!card || !card.abilities || abilityIndex < 0 || abilityIndex >= card.abilities.length) {
-        return;
-      }
+      if (!card || !card.abilities || abilityIndex < 0 || abilityIndex >= card.abilities.length) return;
       const ir = parseAbility(card.abilities[abilityIndex]);
-      if (ir.trigger !== 'activated') return;
-      // Once-per-turn gate.
-      const usedNames = s.usedActivatedAbilities[cardId] ?? [];
-      if (ir.oncePerTurn && usedNames.includes(ir.name)) return;
-      // Never open a flow the player can't finish (or one the runtime can't apply).
-      if (!activationFeasible(ir, abilityZones(s), cardId)) return;
+      // Shared engine gate: on the field, unused, conditions met, payable, feasible.
+      if (!activationUsable(s, 'player', cardId, ir)) return;
 
       // Abilities with a card-pick cost or a target open the selection modal;
-      // they resolve in chooseAbilityCost / chooseAbilityTarget.
-      const pickCost = costPickZone(ir) !== null;
-      if (pickCost || abilityNeedsTarget(ir)) {
+      // they resolve in chooseAbilityCost / chooseAbilityTargets.
+      const pickCost = costPick(ir) !== null;
+      if (pickCost || needsTarget(ir)) {
         set({
           abilityTargeting: {
             sourceCardId: cardId,
             abilityIndex,
             abilityName: ir.name,
             step: pickCost ? 'cost' : 'target',
-            costCardId: null,
+            costCardIds: [],
           },
         });
         return;
       }
-      finishActivation(cardId, ir, null, []);
+      finishActivation(cardId, ir, [], []);
     },
 
-    chooseAbilityCost: (cardId) => {
+    chooseAbilityCost: (picked) => {
       const s = get();
       const at = s.abilityTargeting;
       if (!at || at.step !== 'cost') return;
       const source = s.cardsById[at.sourceCardId];
       if (!source || !source.abilities) return;
       const ir = parseAbility(source.abilities[at.abilityIndex]);
-      const zone = costPickZone(ir);
-      const pool = zone === 'hand' ? s.hand : zone === 'replen' ? s.replen : [];
-      if (!pool.includes(cardId)) return;
-      if (abilityNeedsTarget(ir)) {
-        set({ abilityTargeting: { ...at, step: 'target', costCardId: cardId } });
+      const pick = costPick(ir);
+      const ids = [...new Set(Array.isArray(picked) ? picked : [picked])];
+      const legal = costOptions(s, 'player', at.sourceCardId, ir);
+      if (!pick || ids.length < pick.min || ids.length > pick.max || !ids.every((id) => legal.includes(id))) return;
+      if (needsTarget(ir)) {
+        set({ abilityTargeting: { ...at, step: 'target', costCardIds: ids } });
         return;
       }
-      finishActivation(at.sourceCardId, ir, cardId, []);
+      finishActivation(at.sourceCardId, ir, ids, []);
     },
 
     chooseAbilityTarget: (targetId) => get().chooseAbilityTargets([targetId]),
@@ -2727,12 +2201,11 @@ export function createGameStore(
       if (!source || !source.abilities) return;
       const ir = parseAbility(source.abilities[at.abilityIndex]);
       const ids = [...new Set(targetIds)];
-      if (ids.length === 0 || ids.length > abilityMaxTargets(ir)) return;
-      const legal = abilityTargetOptions(ir, abilityZones(s), at.sourceCardId).map((c) => c.id);
-      if (!ids.every((id) => legal.includes(id))) return;
-      finishActivation(at.sourceCardId, ir, at.costCardId, ids);
+      if (ids.length > maxTargets(ir)) return;
+      if (ids.length === 0 && ir.effect.kind !== 'revealSetFromDeck') return;
+      if (!ids.every((id) => targetOptions(s, 'player', at.sourceCardId, ir).includes(id))) return;
+      finishActivation(at.sourceCardId, ir, at.costCardIds, ids);
     },
-
     resolveCounterPrompt: (accept) => {
       const p = get().counterPrompt;
       if (!p) return;
@@ -2748,30 +2221,28 @@ export function createGameStore(
       }
     },
 
-    cancelAbilityTargeting: () => set(() => ({ abilityTargeting: null })),
+    cancelAbilityTargeting: () => {
+      const s = get();
+      const at = s.abilityTargeting;
+      const ability = at ? s.cardsById[at.sourceCardId]?.abilities?.[at.abilityIndex] : undefined;
+      const ir = ability ? parseAbility(ability) : null;
+      // Revealed cards can't be un-seen: declining the pick still resolves the reveal.
+      if (at && ir && at.step === 'target' && ir.effect.kind === 'revealSetFromDeck' && finishActivation(at.sourceCardId, ir, at.costCardIds, [])) return;
+      set({ abilityTargeting: null });
+    },
 
     resolveOnSetChoice: (pick) => {
       const s = get();
       const ch = s.onSetChoice;
       if (!ch) return;
-      if (pick === null || !ch.options.includes(pick)) {
-        if (pick === null) set({ onSetChoice: null });
-        return;
-      }
-      const ir = parseAbility(s.cardsById[ch.sourceCardId]?.abilities?.[ch.abilityIndex] ?? '');
-      if (ir.effect.kind === 'opponentEquipmentToReplen') {
-        const opponentCBoard = { ...s.opponentCBoard };
-        for (const k of Object.keys(opponentCBoard) as OppCSlotId[]) {
-          if (opponentCBoard[k] === pick) opponentCBoard[k] = null;
-        }
-        set({ opponentCBoard, opponentReplen: [...s.opponentReplen, pick], onSetChoice: null });
-      } else if (ir.effect.kind === 'recoverFromGraveyard') {
-        set({ graveyard: s.graveyard.filter((id) => id !== pick), hand: [...s.hand, pick], onSetChoice: null });
-      } else {
+      if (pick === null) {
         set({ onSetChoice: null });
         return;
       }
-      showOnSet(ch.sourceCardId, ch.abilityName);
+      if (!ch.options.includes(pick)) return;
+      const ir = parseAbility(s.cardsById[ch.sourceCardId]?.abilities?.[ch.abilityIndex] ?? '');
+      set({ onSetChoice: null });
+      applyPlayerOnSet(applyOnSetPick(get(), 'player', ir, pick), ch.sourceCardId, ch.abilityName);
     },
 
     resolveSpellCost: (pick) => {
@@ -2789,38 +2260,19 @@ export function createGameStore(
     resolveSpellChoice: (pick) => {
       const s = get();
       const sc = s.spellChoice;
-      if (!sc || !sc.options.includes(pick)) return;
+      if (!sc) return;
+      if (pick === null ? !sc.optional : !sc.options.includes(pick)) return;
       const ir = parseSpell(s.cardsById[sc.sourceCardId]?.effect);
       const step = ir?.steps[sc.stepIndex];
-      if (!ir || !step) {
-        set({ spellChoice: null });
+      set({ spellChoice: null });
+      if (!ir || !step) return;
+      const r = finishStep(get(), 'player', step, pick, sc.memo ?? {});
+      if (!applyPlayerStep(r, sc.sourceCardId)) return;
+      if (r.choice) {
+        set({ spellChoice: { sourceCardId: sc.sourceCardId, stepIndex: sc.stepIndex, ...r.choice, memo: r.memo } });
         return;
       }
-      if (step.kind === 'reveal') {
-        const rest = (sc.revealed ?? []).filter((id) => id !== pick);
-        set(step.restTo === 'graveyard'
-          ? { spellChoice: null, hand: [...s.hand, pick], graveyard: [...s.graveyard, ...rest] }
-          : { spellChoice: null, hand: [...s.hand, pick], replen: [...s.replen, ...rest] });
-      } else if (step.kind === 'equipAlly') {
-        const slot = (['A1', 'A2', 'A3', 'A4'] as SlotId[]).find((a) => s.board[a] === pick);
-        const cSlot = slot && linkedCSlot(slot);
-        let idx = -1;
-        for (let i = s.deck.length - 1; i >= 0; i--) {
-          if (matchesDeckSelector(s.cardsById[s.deck[i]], step.equip!)) {
-            idx = i;
-            break;
-          }
-        }
-        if (!cSlot || s.board[cSlot] || idx < 0) {
-          set({ spellChoice: null, ...(idx < 0 ? { notice: makeNotice('No applicable cards available') } : {}) });
-          return;
-        }
-        const eqId = s.deck[idx];
-        set({ spellChoice: null, deck: s.deck.filter((_, i) => i !== idx), board: { ...s.board, [cSlot]: eqId } });
-      } else {
-        set({ spellChoice: null });
-      }
-      runSpellSteps(ir, sc.sourceCardId, sc.stepIndex + 1);
+      runSpellSteps(ir, sc.sourceCardId, sc.stepIndex + 1, r.memo);
     },
 
     resolveAbilityPrompt: (accept) => {
@@ -2833,7 +2285,18 @@ export function createGameStore(
       if (!card || !card.abilities || p.abilityIndex < 0 || p.abilityIndex >= card.abilities.length) {
         return;
       }
+      if (p.abilityName === 'Unnerving Survival') {
+        unnervingSet(store, 'player', p.cardId);
+        return;
+      }
       const ir = parseAbility(card.abilities[p.abilityIndex]);
+      if (ir.trigger === 'usedAsMaterial') {
+        const r = applyMaterialTrigger(get(), 'player', { cardId: p.cardId, abilityIndex: p.abilityIndex, ir });
+        if (r.applied) set(r.patch);
+        set((st) => ({ ...st, abilityShowcase: { cardId: p.cardId, abilityName: ir.name } }));
+        scheduleShowcaseClear(p.cardId);
+        return;
+      }
       if (ir.trigger !== 'onSentToPile') return;
       if (ir.effect.kind === 'draw') {
         drawStaggered(ir.effect.count);
@@ -3046,6 +2509,12 @@ export function createGameStore(
         const src = s.targeting;
         const weaponStrikes = { ...s.weaponStrikes };
         delete weaponStrikes[src];
+        const srcId = s.board[src];
+        const pinned = srcId ? pinnedTarget(s, srcId) : null;
+        const pinSlot = pinned ? OPP_SLOT_IDS.find((o) => s.opponentBoard[o] === pinned) : undefined;
+        if (pinSlot && legalTargets(s, 'opponent').includes(pinSlot) && (weapon || oppSlot !== pinSlot)) {
+          return { notice: makeNotice(`Moonrise Ambush: this attack must target ${s.opponentCards[pinned!]?.name}`) };
+        }
         if (weapon) {
           if (!canStrikeWeapon(s, src, oppSlot)) return s;
           weaponStrikes[src] = true;
@@ -3088,11 +2557,7 @@ export function createGameStore(
 /** Disruptive Precision: can the aiming player Hero in `src` strike the Weapon
  *  equipped to the CPU Hero in `oppSlot` this turn? */
 export function canStrikeWeapon(s: GameState, src: SlotId, oppSlot: OppSlotId): boolean {
-  const id = s.board[src];
-  if (!id || !RULE.disruptivePrecision(s.cardsById[id])) return false;
-  if ((s.usedActivatedAbilities[id] ?? []).includes('Disruptive Precision')) return false;
-  const wId = s.opponentCBoard[`OC${oppSlot[1]}` as OppCSlotId];
-  return !!wId && s.opponentCards[wId]?.subType === 'Weapon';
+  return canStrikeWeaponFor(s, 'player', src, oppSlot);
 }
 
 /**
@@ -3146,7 +2611,7 @@ function trackFieldEntries(store: StoreApi<GameStore>) {
       armorLockTurn: prune(s.armorLockTurn),
       bonusAttacks: prune(s.bonusAttacks),
       attacksMade: prune(s.attacksMade),
-      oppPinnedTargets: prune(s.oppPinnedTargets),
+      pinnedTargets: prune(s.pinnedTargets),
       oppTurnStatBuffs: prune(s.oppTurnStatBuffs),
       forcedTarget: s.forcedTarget && onField.has(s.forcedTarget) ? s.forcedTarget : null,
       oppForcedTarget: s.oppForcedTarget && onField.has(s.oppForcedTarget.cardId) ? s.oppForcedTarget : null,
@@ -3238,95 +2703,122 @@ function trackEquipment(store: StoreApi<GameStore>) {
   });
 }
 
-/** Stamp the turn each card enters the CPU's GY (Alliance of Zero reads "last
- *  turn"); forget cards that leave it. */
-/** Unnerving Survival (CPU Zero-Soldier, Normal/Hard): once per turn, when it
- *  goes from the CPU Hand or Replen to the GY, it Normal Sets itself. */
+/** Unnerving Survival: once per turn, when it goes from its owner's Hand or
+ *  Replen to the GY, it may Normal Set itself. The player is asked (yes/no);
+ *  the CPU uses it on Normal/Hard. */
 function trackUnnervingSurvival(store: StoreApi<GameStore>) {
   store.subscribe((s, prev) => {
-    if (s.opponentGraveyard === prev.opponentGraveyard || (s.difficulty ?? 'easy') === 'easy') return;
-    const before = new Set(prev.opponentGraveyard);
-    const fromPile = new Set([...prev.opponentHand, ...prev.opponentReplen]);
-    const id = s.opponentGraveyard.find(
-      (x) => !before.has(x) && fromPile.has(x) && RULE.unnervingSurvival(s.opponentCards[x]),
-    );
-    if (!id) return;
-    const tag = `Unnerving Survival#${s.turn}`;
-    if ((s.usedActivatedAbilities[id] ?? []).includes(tag)) return;
-    setTimeout(() => {
-      const st = store.getState();
-      if (st.winner || !st.opponentGraveyard.includes(id)) return;
-      const name = st.opponentCards[id]?.name;
-      if (OPP_SLOT_IDS.some((o) => st.opponentCards[st.opponentBoard[o] ?? '']?.name === name)) return;
-      const slot = OPP_SLOT_IDS.find((o) => !st.opponentBoard[o]);
-      if (!slot) return;
-      store.setState({
-        opponentGraveyard: st.opponentGraveyard.filter((x) => x !== id),
-        opponentBoard: { ...st.opponentBoard, [slot]: id },
-        oppSummon: { cardId: id, slotId: slot },
-        usedActivatedAbilities: { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), tag] },
-        notice: makeNotice(`Unnerving Survival — ${name} returns to the field`),
-      });
+    for (const side of ['player', 'opponent'] as const) {
+      if (side === 'opponent' && (s.difficulty ?? 'easy') === 'easy') continue;
+      const id = unnervingCandidate(prev, s, side);
+      if (!id) continue;
       setTimeout(() => {
-        const cur = store.getState();
-        if (cur.oppSummon?.cardId === id) store.setState({ oppSummon: null });
-      }, OPP_PLAY_SHOWCASE_MS);
-    }, 700);
+        const st = store.getState();
+        if (st.winner || !unnervingSlot(st, side, id)) return;
+        if (side === 'player') {
+          if (st.abilityPrompt) return;
+          const abilityIndex = (st.cardsById[id]?.abilities ?? []).findIndex((a) => /^Unnerving Survival:/i.test(a));
+          store.setState({ abilityPrompt: { cardId: id, abilityIndex, abilityName: 'Unnerving Survival' } });
+          return;
+        }
+        unnervingSet(store, 'opponent', id);
+      }, 700);
+    }
   });
 }
 
-/** Wingman: the first time it reaches the player's GY it returns to the Hand. */
+/** Normal Set an Unnerving Survival Hero from its owner's GY. */
+export function unnervingSet(store: StoreApi<GameStore>, side: 'player' | 'opponent', id: CardId): boolean {
+  const st = store.getState();
+  const slot = unnervingSlot(st, side, id);
+  if (!slot) return false;
+  const tag = unnervingTag(st.turn);
+  const usedActivatedAbilities = { ...st.usedActivatedAbilities, [id]: [...(st.usedActivatedAbilities[id] ?? []), tag] };
+  const name = cardOf(st, side, id)?.name;
+  if (side === 'player') {
+    store.setState({
+      graveyard: st.graveyard.filter((x) => x !== id),
+      board: { ...st.board, [slot]: id },
+      summon: { cardId: id, slotId: slot as SlotId },
+      usedActivatedAbilities,
+      notice: makeNotice(`Unnerving Survival — ${name} returns to the field`),
+    });
+    setTimeout(() => {
+      if (store.getState().summon?.cardId === id) store.setState({ summon: null });
+    }, SUMMON_SHOWCASE_MS);
+    return true;
+  }
+  store.setState({
+    opponentGraveyard: st.opponentGraveyard.filter((x) => x !== id),
+    opponentBoard: { ...st.opponentBoard, [slot]: id },
+    oppSummon: { cardId: id, slotId: slot as OppSlotId },
+    usedActivatedAbilities,
+    notice: makeNotice(`Unnerving Survival — ${name} returns to the field`),
+  });
+  setTimeout(() => {
+    if (store.getState().oppSummon?.cardId === id) store.setState({ oppSummon: null });
+  }, OPP_PLAY_SHOWCASE_MS);
+  return true;
+}
+
+/** Wingman: the first time it reaches its owner's GY it returns to the Hand. */
 function trackWingman(store: StoreApi<GameStore>) {
   store.subscribe((s, prev) => {
-    if (s.graveyard === prev.graveyard) return;
-    const before = new Set(prev.graveyard);
-    const back = s.graveyard.filter(
-      (id) => !before.has(id) && !s.wingmanUsed[id] && RULE.returnsFromGy(s.cardsById[id]),
-    );
-    if (!back.length) return;
-    // Let the GY glide land before it flies back to the Hand.
-    setTimeout(() => {
-      const st = store.getState();
-      const ids = back.filter((id) => st.graveyard.includes(id));
-      if (!ids.length) return;
-      const used = { ...st.wingmanUsed };
-      for (const id of ids) used[id] = true;
-      store.setState({
-        graveyard: st.graveyard.filter((id) => !ids.includes(id)),
-        hand: [...st.hand, ...ids],
-        wingmanUsed: used,
-        notice: makeNotice('Wingman returns to your Hand'),
-      });
-    }, 600);
+    for (const side of ['player', 'opponent'] as const) {
+      const back = wingmanReturns(prev, s, side);
+      if (!back.length) continue;
+      // Let the GY glide land before it flies back to the Hand.
+      setTimeout(() => {
+        const st = store.getState();
+        const gy = side === 'player' ? st.graveyard : st.opponentGraveyard;
+        const ids = back.filter((id) => gy.includes(id));
+        if (!ids.length) return;
+        const wingmanUsed = { ...st.wingmanUsed };
+        for (const id of ids) wingmanUsed[id] = true;
+        const rest = gy.filter((id) => !ids.includes(id));
+        store.setState(
+          side === 'player'
+            ? { graveyard: rest, hand: [...st.hand, ...ids], wingmanUsed, notice: makeNotice('Wingman returns to your Hand') }
+            : {
+                opponentGraveyard: rest,
+                opponentHand: [...st.opponentHand, ...ids],
+                wingmanUsed,
+                notice: makeNotice("Wingman returns to the CPU's Hand"),
+              },
+        );
+      }, 600);
+    }
   });
 }
-
+/** Stamp the turn each card enters the CPU's GY (Alliance of Zero reads "last
+ *  turn"); forget cards that leave it. */
 function trackOppGraveyard(store: StoreApi<GameStore>) {
   store.subscribe((s, prev) => {
-    if (s.opponentGraveyard !== prev.opponentGraveyard && s.activePlayer === 'player') {
-      // Scavenge The Dead: count CPU Heroes leaving the field for the GY on our turn.
-      const before = new Set(prev.opponentGraveyard);
-      const onField = new Set(Object.values(prev.opponentBoard));
-      const down = s.opponentGraveyard.filter(
-        (id) => !before.has(id) && onField.has(id) && s.opponentCards[id]?.type === 'A',
-      ).length;
-      if (down) store.setState({ enemyDownThisTurn: store.getState().enemyDownThisTurn + down });
-    }
-    if (s.opponentGraveyard === prev.opponentGraveyard) return;
-    const before = new Set(prev.opponentGraveyard);
-    const inGy = new Set(s.opponentGraveyard);
-    const next: Record<CardId, number> = {};
-    let changed = false;
-    for (const [id, turn] of Object.entries(s.oppGySentTurn ?? {})) {
-      if (inGy.has(id)) next[id] = turn;
-      else changed = true;
-    }
-    for (const id of s.opponentGraveyard) {
-      if (!before.has(id)) {
-        next[id] = s.turn;
-        changed = true;
+    // Scavenge The Dead: count enemy Heroes the active side sends field -> GY.
+    const down = s.activePlayer === prev.activePlayer ? enemyHeroesDowned(prev, s) : 0;
+    if (down) store.setState({ enemyDownThisTurn: store.getState().enemyDownThisTurn + down });
+    const stamp = (gy: CardId[], prevGy: CardId[], turns: Record<CardId, number> | undefined) => {
+      if (gy === prevGy) return null;
+      const before = new Set(prevGy);
+      const inGy = new Set(gy);
+      const next: Record<CardId, number> = {};
+      let changed = false;
+      for (const [id, turn] of Object.entries(turns ?? {})) {
+        if (inGy.has(id)) next[id] = turn;
+        else changed = true;
       }
+      for (const id of gy) {
+        if (!before.has(id)) {
+          next[id] = s.turn;
+          changed = true;
+        }
+      }
+      return changed ? next : null;
+    };
+    const opp = stamp(s.opponentGraveyard, prev.opponentGraveyard, s.oppGySentTurn);
+    const mine = stamp(s.graveyard, prev.graveyard, s.playerGySentTurn);
+    if (opp || mine) {
+      store.setState({ ...(opp ? { oppGySentTurn: opp } : {}), ...(mine ? { playerGySentTurn: mine } : {}) });
     }
-    if (changed) store.setState({ oppGySentTurn: next });
   });
 }

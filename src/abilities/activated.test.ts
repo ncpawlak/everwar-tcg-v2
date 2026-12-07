@@ -1,12 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import type { Card } from '../state/types';
-import {
-  activatedAbilityViews,
-  costPickZone,
-  hasAvailableActivated,
-  isEnforcedActivated,
-  type ActivationContext,
-} from './activated';
+import type { Card, GameState } from '../state/types';
+import { createInitialState } from '../state/cardData';
+import { activatedAbilityViews, hasAvailableActivated } from './activated';
+import { costPick, isEnforcedActivated } from '../cards/activationEngine';
 import { parseAbility } from './parseAbility';
 
 const WASTELAND_DEADEYE =
@@ -27,77 +23,102 @@ function card(id: string, type: 'A' | 'C', subType: string | undefined, abilitie
 }
 const hero = (abilities: string[]) => card('h1', 'A', 'Recon', abilities);
 
-const READY: ActivationContext = { isPlayerMain: true, onPlayerBoard: true, usedNames: [], handCount: 1 };
+const base = createInitialState();
+const filler = (n: number, prefix: string) => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
 
-describe('P8 activated-ability views', () => {
+/** Player Main phase with `field` Set in A1..A4 and the given pile sizes. */
+function state(field: Card[], o: { hand?: number; replen?: number; graveyard?: Card[]; main?: boolean; used?: string[] } = {}): GameState {
+  const cardsById = { ...base.cardsById };
+  for (const c of [...field, ...(o.graveyard ?? [])]) cardsById[c.id] = c;
+  const board = { ...base.board };
+  field.forEach((c, i) => (board[`A${i + 1}` as 'A1'] = c.id));
+  return {
+    ...base,
+    cardsById,
+    board,
+    activePlayer: 'player',
+    phase: o.main === false ? 'battle' : 'main',
+    hand: filler(o.hand ?? 1, 'h'),
+    replen: filler(o.replen ?? 0, 'r'),
+    graveyard: (o.graveyard ?? []).map((c) => c.id),
+    usedActivatedAbilities: o.used ? { [field[0].id]: o.used } : {},
+  };
+}
+
+describe('activated-ability views (shared engine)', () => {
   it('marks an activated ability activatable during the player Main phase on-board', () => {
-    const views = activatedAbilityViews(hero([WASTELAND_DEADEYE]), READY);
+    const h = hero([WASTELAND_DEADEYE]);
+    const views = activatedAbilityViews(state([h]), h);
     expect(views).toHaveLength(1);
     expect(views[0]).toMatchObject({ index: 0, name: 'Wasteland Deadeye', isActivated: true, activatable: true, used: false });
-    expect(hasAvailableActivated(hero([WASTELAND_DEADEYE]), READY)).toBe(true);
+    expect(hasAvailableActivated(state([h]), h)).toBe(true);
   });
 
   it('is not activatable off the player board', () => {
-    expect(hasAvailableActivated(hero([WASTELAND_DEADEYE]), { ...READY, onPlayerBoard: false })).toBe(false);
+    const h = hero([WASTELAND_DEADEYE]);
+    expect(hasAvailableActivated(state([]), h)).toBe(false);
   });
 
   it('is not activatable outside the player Main phase', () => {
-    expect(activatedAbilityViews(hero([WASTELAND_DEADEYE]), { ...READY, isPlayerMain: false })[0].activatable).toBe(false);
+    const h = hero([WASTELAND_DEADEYE]);
+    expect(activatedAbilityViews(state([h], { main: false }), h)[0].activatable).toBe(false);
   });
 
   it('is locked when the Hand cannot pay the discard cost', () => {
-    expect(activatedAbilityViews(hero([WASTELAND_DEADEYE]), { ...READY, handCount: 0 })[0].activatable).toBe(false);
+    const h = hero([WASTELAND_DEADEYE]);
+    expect(activatedAbilityViews(state([h], { hand: 0 }), h)[0].activatable).toBe(false);
   });
 
   it('a once-per-turn ability already used is spent, not activatable', () => {
-    const view = activatedAbilityViews(hero([WASTELAND_DEADEYE]), { ...READY, usedNames: ['Wasteland Deadeye'] })[0];
+    const h = hero([WASTELAND_DEADEYE]);
+    const view = activatedAbilityViews(state([h], { used: ['Wasteland Deadeye'] }), h)[0];
     expect(view.used).toBe(true);
     expect(view.activatable).toBe(false);
   });
 
   it('passive auras are never activatable', () => {
-    const view = activatedAbilityViews(hero([ECHO_ASSIST]), READY)[0];
+    const h = hero([ECHO_ASSIST]);
+    const view = activatedAbilityViews(state([h]), h)[0];
     expect(view.isActivated).toBe(false);
     expect(view.activatable).toBe(false);
   });
 
   it('Shell Up is enforced and activatable with a card to discard', () => {
     expect(isEnforcedActivated(parseAbility(SHELL_UP))).toBe(true);
-    const view = activatedAbilityViews(hero([SHELL_UP]), READY)[0];
-    expect(view.isActivated).toBe(true);
-    expect(view.activatable).toBe(true);
+    const h = hero([SHELL_UP]);
+    expect(activatedAbilityViews(state([h]), h)[0].activatable).toBe(true);
   });
 });
 
-describe('P8 activated-ability targeting feasibility', () => {
+describe('activated-ability targeting feasibility', () => {
   const source = card('src', 'A', 'Infantry', [QUICK_RELOAD]);
   const ally = card('ally', 'A', 'Infantry');
   const recon = card('recon', 'A', 'Recon');
 
   it('is activatable with a payable cost and a legal target', () => {
-    expect(activatedAbilityViews(source, { ...READY, allyBoard: [source, ally] })[0].activatable).toBe(true);
+    expect(activatedAbilityViews(state([source, ally]), source)[0].activatable).toBe(true);
   });
 
   it('is locked when the Hand cannot pay the cost', () => {
-    expect(activatedAbilityViews(source, { ...READY, handCount: 0, allyBoard: [source, ally] })[0].activatable).toBe(false);
+    expect(activatedAbilityViews(state([source, ally], { hand: 0 }), source)[0].activatable).toBe(false);
   });
 
   it('is locked when no legal target exists (only self / wrong sub-type)', () => {
-    expect(activatedAbilityViews(source, { ...READY, allyBoard: [source, recon] })[0].activatable).toBe(false);
+    expect(activatedAbilityViews(state([source, recon]), source)[0].activatable).toBe(false);
   });
 
   it('Replen-cost heals need a Replen card and any Hero you control (self included)', () => {
     const medic = card('medic', 'A', 'Medic', [URGENT_TREATMENT]);
-    expect(costPickZone(parseAbility(URGENT_TREATMENT))).toBe('replen');
-    expect(activatedAbilityViews(medic, { ...READY, replenCount: 0, allyBoard: [medic] })[0].activatable).toBe(false);
-    expect(activatedAbilityViews(medic, { ...READY, replenCount: 1, allyBoard: [medic] })[0].activatable).toBe(true);
+    expect(costPick(parseAbility(URGENT_TREATMENT))?.zone).toBe('replen');
+    expect(activatedAbilityViews(state([medic], { replen: 0 }), medic)[0].activatable).toBe(false);
+    expect(activatedAbilityViews(state([medic], { replen: 1 }), medic)[0].activatable).toBe(true);
   });
 
   it('GY recovery needs a matching card type in the Graveyard', () => {
     const eng = card('eng', 'A', 'Engineer', [EQUIPMENT_RETRIEVAL]);
     const deadHero = card('dead', 'A', 'Infantry');
     const deadGun = card('gun', 'C', 'Weapon');
-    expect(activatedAbilityViews(eng, { ...READY, graveyard: [deadHero] })[0].activatable).toBe(false);
-    expect(activatedAbilityViews(eng, { ...READY, graveyard: [deadHero, deadGun] })[0].activatable).toBe(true);
+    expect(activatedAbilityViews(state([eng], { graveyard: [deadHero] }), eng)[0].activatable).toBe(false);
+    expect(activatedAbilityViews(state([eng], { graveyard: [deadHero, deadGun] }), eng)[0].activatable).toBe(true);
   });
 });

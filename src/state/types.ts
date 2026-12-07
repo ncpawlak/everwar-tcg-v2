@@ -220,9 +220,9 @@ export interface AbilityTargeting {
   abilityIndex: number;
   abilityName: string;
   step: 'cost' | 'target';
-  /** Hand card staged for the cost during the `target` step; null while still
+  /** Card(s) staged for the cost during the `target` step; empty while still
    *  on the `cost` step (or for costless abilities). */
-  costCardId: CardId | null;
+  costCardIds: CardId[];
 }
 
 /**
@@ -281,6 +281,8 @@ export interface PendingSummon {
   setKind?: 'replen' | 'commit';
   /** Number of materials used, for "up to the number of materials" effects. */
   materials?: number;
+  /** The material Heroes' ids, for used-as-material triggers (Shadow Hack). */
+  materialIds?: CardId[];
   /** The materials satisfied a "can attack during the turn this Hero is Set"
    *  ability (Shock Deployment). */
   setTurnAttack?: boolean;
@@ -307,17 +309,43 @@ export interface OnSetChoice {
  * Convoy Incoming: "Send 1 card from your Hand to the GY"). The rest of the
  * spell resolves once the cost is paid. Null when no cost pick is open.
  */
-/** A mid-resolution B-card spell step awaiting the player's mandatory pick.
- *  `reveal`: pick 1 of the revealed eligible cards for the Hand (the rest of
- *  `revealed` go to the step's pile). `equipAlly`: pick the ally Hero to equip. */
+/** A mid-resolution B-card spell step awaiting the player's pick (built by the
+ *  shared spell engine, `src/cards/spellEngine.ts`). Options may be the
+ *  player's or the CPU's cards (e.g. Disarm targets an enemy Weapon). */
+export type SpellChoiceKind =
+  | 'reveal'
+  | 'equipAlly'
+  | 'destroyEnemyEquip'
+  | 'standoffOwn'
+  | 'standoffEnemy'
+  | 'revealHeroes'
+  | 'sendOwnHero'
+  | 'recoverSentLastTurn'
+  | 'sendFromHand';
+
+/** What a spell remembers between its steps. */
+export interface SpellMemo {
+  /** Card sent by a `sendOwnHero` step ("the same Allegiance"). */
+  sent?: CardId;
+  /** Own Hero picked for Unfortunate Standoff. */
+  own?: CardId;
+  /** Cards taken off the Deck by a reveal step, awaiting the pick. */
+  revealed?: CardId[];
+}
+
 export interface SpellChoice {
   sourceCardId: CardId;
   stepIndex: number;
-  kind: 'reveal' | 'equipAlly';
+  kind: SpellChoiceKind;
   prompt: string;
+  /** Confirm-button label. */
+  button: string;
   options: CardId[];
-  /** `reveal` only: every card taken off the top of the Deck. */
+  /** Reveal steps: every card taken off the top of the Deck. */
   revealed?: CardId[];
+  /** "you can …" steps: the player may decline, ending the spell. */
+  optional?: boolean;
+  memo?: SpellMemo;
 }
 
 export interface SpellCostChoice {
@@ -396,8 +424,8 @@ export interface GameState {
   /** An optional counter-threshold ability awaiting the player's yes/no
    *  (Devil Dog Reinforcement), or null. */
   counterPrompt: { cardId: CardId; abilityName: string } | null;
-  /** Stat debuffs the player placed on enemy Heroes that last through the
-   *  opponent's next turn (Heavy Suppression). */
+  /** Stat debuffs a side placed on the other side's Heroes, lasting through
+   *  that opponent's next turn (Heavy Suppression). Keyed by the debuffed Hero. */
   enemyStatDebuffs: Record<CardId, Partial<Record<StatKey, number>>>;
   /** Player Hero enemy attacks must target during the opponent's next turn, if
    *  able (Iron Wall), or null. */
@@ -417,16 +445,18 @@ export interface GameState {
   oppForcedTarget: { cardId: CardId; turn: number } | null;
   /** Player attackers striking the target column's Weapon (Disruptive Precision). */
   weaponStrikes: Partial<Record<SlotId, true>>;
+  /** CPU attackers striking the target column's Weapon (Disruptive Precision). */
+  oppWeaponStrikes: Partial<Record<OppSlotId, true>>;
   /** CPU-turn stat buffs on CPU Heroes; cleared at the CPU's End. */
   oppTurnStatBuffs: Record<CardId, Partial<Record<StatKey, number>>>;
   /** Ability (B) cards the player played this turn (Disconnected Comms). */
   abilityCardsPlayed: number;
   /** Equipment whose one-time return-to-Hand already fired (Wingman). */
   wingmanUsed: Record<CardId, true>;
-  /** CPU Heroes eliminated/destroyed during the current player turn (Scavenge). */
+  /** Enemy Heroes eliminated/destroyed during the current turn, from the active side's view (Scavenge). */
   enemyDownThisTurn: number;
-  /** CPU Heroes whose next attack is pinned to a player Hero this turn (Moonrise). */
-  oppPinnedTargets: Record<CardId, CardId>;
+  /** Heroes (either side) whose bonus attack is pinned to an enemy Hero this turn (Moonrise). */
+  pinnedTargets: Record<CardId, CardId>;
   /** A B-card spell paused on a pick (reveal / equip target), or null. */
   spellChoice: SpellChoice | null;
   /** Player Heroes destroyed/eliminated on the field, with the turn it happened
@@ -448,6 +478,8 @@ export interface GameState {
   mulligan: 'offer' | 'done' | null;
   /** Turn each card entered the opponent's GY (Alliance of Zero checks "last turn"). */
   oppGySentTurn: Record<CardId, number>;
+  /** Turn each card entered the player's GY. */
+  playerGySentTurn: Record<CardId, number>;
   /** A paused Resolution awaiting the player's yes/no on Snow Viper's Bunker
    *  Busting Round, or null when combat is not paused for it. */
   combatPrompt: CombatPrompt | null;

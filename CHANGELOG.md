@@ -20,6 +20,69 @@
 
 ## [Unreleased]
 
+## [0.10.3] — Side-agnostic combat hooks
+
+#### Added
+- `src/cards/combatHooks.ts`: one set of combat / passive rules for both sides.
+- The CPU now uses Pink Mist, Whiteout, Disruptive Precision (strikes a Weapon when its hit can't eliminate; Normal/Hard), Scavenge The Dead and Wingman.
+- The player now gets Moonrise Ambush (the pinned bonus attack must go at Daybreak's target), Make An Example, Overpower, and Unnerving Survival (yes/no prompt).
+
+#### Changed
+- Both attack paths share the same on-hit riders (Whisper, Whiteout, Pink Mist, Make An Example, Anvil).
+- `oppPinnedTargets` renamed to `pinnedTargets` (either side).
+## [0.10.2] — Shared activation engine
+
+#### Added
+- `src/cards/activationEngine.ts`: one set of activated-ability rules (usable / cost options / targets / apply) for both sides.
+- `src/cards/activationAI.ts`: the CPU now plans and uses every activated ability its Heroes have, with difficulty-scaled heuristics (Easy never activates).
+- Newly parsed abilities: Sunrise Ambush, By Any Means, Continuation, Dictate Call-In.
+- Multi-card cost picks ("send up to N") in the ability modal.
+
+#### Changed
+- Player activations, the inspection panel and card glow read from the shared engine; the old zone-based helpers were removed.
+- Declining the Dictate Call-In pick sends all revealed cards to Replen.
+
+## [0.10.1] — Shared On-Set engine
+
+#### Added
+- **Shared On-Set engine** (`src/cards/onSetEngine.ts`). "When this Hero is Set" and "used as material" abilities resolve through one code path for the player and the CPU.
+- The CPU now gets Extra Baggage (draw on Replen Set) and Stay Armed (equip a Weapon from the Deck, then Disturb).
+- The player now gets Shadow Hack: when a Jackal Infiltrator is used as material to Replen Set a "Jackal" Hero, you are offered to send it to the GY and mill the CPU's top card to its Replen.
+- Tests: CPU-side engine tests (`onSetEngine.test.ts`) and a player Shadow Hack store test.
+
+#### Fixed
+- The CPU's Domination destroyed every non-Special Hero regardless of material count; it now uses the same victim rule as the player's.
+
+#### Changed
+- `PendingSummon` carries `materialIds` so material triggers know which Heroes were tributed.
+- Removed `onSetNeedsChoice` / `onSetChoiceOptions` from `src/abilities/onSet.ts` (superseded by the engine).
+
+## [0.10.0] — Shared card library: one spell engine for both sides
+
+#### Added
+- **Shared spell engine** (`src/cards/spellEngine.ts`). Every parsed B-card spell resolves through the same code for the player and the CPU, so a card behaves the same whichever side owns it. Side-agnostic state access lives in `src/cards/sideView.ts`; the CPU's picks and its "is this worth casting" check live in `src/cards/spellAI.ts`.
+- **Newly parsed spells:**
+  - Disarm
+  - Unfortunate Standoff
+  - Ruined Patrol
+  - Team Contingency
+  - Alliance of Zero
+
+  The player can now cast all five; previously only the CPU had hand-coded versions. Alliance of Zero's recovery is optional (Decline).
+- `playerGySentTurn`: the turn each card reached the player's GY, matching `oppGySentTurn`, for "sent to your GY last turn" checks.
+- Tests:
+  - player-side spell tests for the five spells above
+  - a check that every library card parses, except an explicit list of unimplemented ones
+
+#### Changed
+- Removed the CPU's per-card spell handlers (`oppSpellFx` and its named branches). `planOppSpell` now plays each engine step as one visible effect beat.
+- `abilityCardUnusable` uses the engine's side-aware `spellUsable`.
+- `SpellChoiceModal`:
+  - The confirm button text comes from the spell step.
+  - It can show enemy cards.
+  - Optional steps get a Decline button.
+- `resolveSpellChoice` accepts `null` to decline an optional step.
+
 ## [0.9.2] — Battle-phase timing, Equipment placement, test cleanup
 
 #### Added

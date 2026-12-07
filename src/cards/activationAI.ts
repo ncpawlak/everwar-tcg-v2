@@ -1,0 +1,136 @@
+/**
+ * CPU decisions for activated Hero abilities. The rules live in
+ * `activationEngine`; this only decides whether an ability is worth using and
+ * which cost / target cards to pick. Easy never activates abilities.
+ */
+
+import type { CardId, Difficulty, GameState, OppSlotId, SlotId } from '../state/types';
+import type { AbilityIR } from '../abilities/abilityIR';
+import { parseAbilities } from '../abilities/parseAbility';
+import { cardValue, heroValue } from '../ai/opponentAI';
+import { effectiveStats, heroBars, heroCanAttack, opponentEffectiveStats } from '../state/combatStats';
+import { activationUsable, costOptions, costPick, maxTargets, targetOptions } from './activationEngine';
+import { cardsOf, heroesOf, otherSide, pileOf, slotOfHero, type Side } from './sideView';
+
+export interface ActivationPlan {
+  sourceId: CardId;
+  ir: AbilityIR;
+  costIds: CardId[];
+  targetIds: CardId[];
+}
+
+const statsOf = (s: GameState, side: Side, slot: string) =>
+  side === 'player' ? effectiveStats(s, slot as SlotId) : opponentEffectiveStats(s, slot as OppSlotId);
+
+/** Max / current HP of a Hero on the field. */
+function hpOf(s: GameState, side: Side, id: CardId): { max: number; cur: number } {
+  const slot = slotOfHero(s, side, id);
+  const max = slot ? statsOf(s, side, slot).hp.value : 0;
+  return { max, cur: s.currentHp[id] ?? max };
+}
+
+const canAttack = (s: GameState, side: Side, id: CardId) => {
+  const slot = slotOfHero(s, side, id);
+  return !!slot && heroCanAttack(s, side, slot as SlotId | OppSlotId);
+};
+
+/** The CPU's pick for one usable ability, or null to skip it. */
+function planOne(s: GameState, side: Side, sourceId: CardId, ir: AbilityIR, d: Difficulty): ActivationPlan | null {
+  const cards = cardsOf(s, side);
+  const hard = d === 'hard';
+  const hand = pileOf(s, side, 'hand');
+  const byValue = (ids: CardId[]) => [...ids].sort((a, b) => cardValue(cards[a]) - cardValue(cards[b]));
+  const weakAlly = (ids: CardId[]) =>
+    ids
+      .filter((id) => !canAttack(s, side, id) || (cards[id]?.level ?? 1) <= 1)
+      .sort((a, b) => heroValue(cards[a]) - heroValue(cards[b]))[0];
+
+  // Cost picks.
+  const pick = costPick(ir);
+  let costIds: CardId[] = [];
+  if (pick) {
+    const opts = costOptions(s, side, sourceId, ir);
+    if (pick.zone === 'field') {
+      const f = weakAlly(opts);
+      if (!f) return null;
+      costIds = [f];
+    } else {
+      let n = pick.max;
+      // "Up to N" Hand discards: Hard spends 2, Normal 1, always keeping a card.
+      if (pick.min < pick.max) n = Math.min(hard ? pick.max : pick.min, hand.length - 1);
+      if (n < pick.min) return null;
+      costIds = byValue(opts).slice(0, n);
+    }
+  }
+  const handCost = pick?.zone === 'hand';
+  const handOk = !handCost || hard || hand.length >= 3;
+  const targets = targetOptions(s, side, sourceId, ir);
+  const plan = (targetIds: CardId[] = []): ActivationPlan => ({ sourceId, ir, costIds, targetIds });
+  const self = hpOf(s, side, sourceId);
+  const e = ir.effect;
+
+  switch (e.kind) {
+    case 'selfStatBuff':
+      return canAttack(s, side, sourceId) && handOk ? plan() : null;
+    case 'targetStatBuff': {
+      const best = targets
+        .filter((id) => canAttack(s, side, id))
+        .sort((a, b) => heroValue(cards[b]) - heroValue(cards[a]))[0];
+      return best && handOk ? plan([best]) : null;
+    }
+    case 'healTarget': {
+      const hurt = targets
+        .map((id) => ({ id, missing: hpOf(s, side, id).max - hpOf(s, side, id).cur }))
+        .filter((t) => t.missing >= Math.min(e.amount, handCost ? 20 : 10))
+        .sort((a, b) => b.missing - a.missing)[0];
+      return hurt ? plan([hurt.id]) : null;
+    }
+    case 'recoverFromGraveyard': {
+      const best = targets.filter((id) => !costIds.includes(id)).sort((a, b) => cardValue(cards[b]) - cardValue(cards[a]))[0];
+      const paid = costIds.reduce((n, id) => n + cardValue(cards[id]), 0);
+      return best && handOk && cardValue(cards[best]) > paid + 20 ? plan([best]) : null;
+    }
+    case 'enemyStatDebuff': {
+      const foe = cardsOf(s, otherSide(side));
+      const picks = [...targets].sort((a, b) => (foe[b]?.dmg ?? 0) - (foe[a]?.dmg ?? 0)).slice(0, maxTargets(ir));
+      return picks.length ? plan(picks) : null;
+    }
+    case 'forceTarget': {
+      const sturdy = self.cur >= self.max * 0.6;
+      const enough = heroesOf(s, side).length >= (ir.cost?.kind === 'destroyOtherAlly' ? 3 : 2);
+      const deckOk = ir.cost?.kind !== 'discardDeckTop' || pileOf(s, side, 'deck').length >= 5;
+      return sturdy && enough && deckOk ? plan() : null;
+    }
+    case 'armorBarsLock': {
+      const slot = slotOfHero(s, side, sourceId);
+      return slot && heroBars(s, side, slot as SlotId | OppSlotId) > 0 && handOk ? plan() : null;
+    }
+    case 'extraAttacks':
+      return canAttack(s, side, sourceId) && costIds.length ? plan() : null;
+    case 'setFromDeck': {
+      const deck = pileOf(s, side, 'deck');
+      const top = [...deck].reverse().find((id) => cards[id]?.type === 'A' && (cards[id]?.level ?? 1) >= 3 && cards[id]?.name.includes(e.family));
+      return top && heroValue(cards[top]) > heroValue(cards[sourceId]) ? plan() : null;
+    }
+    case 'revealSetFromDeck': {
+      if (pileOf(s, side, 'deck').length < e.count) return null;
+      const best = [...targets].sort((a, b) => heroValue(cards[b]) - heroValue(cards[a]))[0];
+      return plan(best ? [best] : []);
+    }
+    default:
+      return null;
+  }
+}
+
+/** The next activated ability `side` (CPU) wants to use this Main phase. */
+export function cpuActivationPlan(s: GameState, side: Side, d: Difficulty): ActivationPlan | null {
+  if (d === 'easy') return null;
+  for (const h of heroesOf(s, side)) {
+    for (const ir of parseAbilities(h.card.abilities)) {
+      if (ir.trigger !== 'activated' || !activationUsable(s, side, h.id, ir)) continue;
+      const p = planOne(s, side, h.id, ir, d);
+      if (p) return p;
+    }
+  }
+  return null;
+}

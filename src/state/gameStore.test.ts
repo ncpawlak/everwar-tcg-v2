@@ -209,7 +209,7 @@ describe('P2-S02/S08 game store actions', () => {
     expect(s.board.C1).toBeNull(); // linked C tributed too
     expect(s.replen).toEqual(expect.arrayContaining(['card-hero-1', 'card-hero-17', 'card-equipment-1']));
     expect(s.pendingTribute).toBeNull();
-    expect(s.pendingSummon).toEqual({ cardId: 'card-hero-40', setKind: 'replen', materials: 2 });
+    expect(s.pendingSummon).toMatchObject({ cardId: 'card-hero-40', setKind: 'replen', materials: 2 });
     expect(s.hand).toContain('card-hero-40'); // not placed until a slot is picked
 
     // Pick an open slot — now the card is summoned there.
@@ -356,7 +356,7 @@ describe('P2-S02/S08 game store actions', () => {
     expect(store.getState().pendingTribute).toEqual({ cardId: 'card-hero-40' });
 
     store.getState().confirmTributeSummon(['A1', 'A2']); // frees A1 and A2
-    expect(store.getState().pendingSummon).toEqual({ cardId: 'card-hero-40', setKind: 'replen', materials: 2 });
+    expect(store.getState().pendingSummon).toMatchObject({ cardId: 'card-hero-40', setKind: 'replen', materials: 2 });
 
     // A freed slot is now a legal target.
     store.getState().placePendingSummon('A1');
@@ -1526,6 +1526,76 @@ describe('P8 activated abilities (self stat-buff, discard cost, end-of-turn)', (
   });
 });
 
+describe('Moonrise Ambush pin (player)', () => {
+  it('a pinned bonus attack must go at Daybreak\'s target', () => {
+    const base = createInitialState();
+    const mid = Object.values(base.cardsById).find((c) => c.name === 'Midnight Marksman')!;
+    const [t1, t2] = Object.values(base.opponentCards).filter((c) => c.type === 'A' && !c.abilities?.length).slice(0, 2);
+    const store = createGameStore({
+      ...base,
+      phase: 'battle',
+      board: { ...base.board, A1: mid.id },
+      opponentBoard: { ...base.opponentBoard, O1: t1.id, O2: t2.id },
+      attacksMade: { [mid.id]: 1 },
+      bonusAttacks: { [mid.id]: 1 },
+      pinnedTargets: { [mid.id]: t2.id },
+    });
+    store.getState().aimAttack('A1');
+    store.getState().assignTarget('O1');
+    expect(store.getState().attackTargets.A1).toBeUndefined();
+    expect(store.getState().notice?.text).toMatch(/Moonrise Ambush/);
+    store.getState().assignTarget('O2');
+    expect(store.getState().attackTargets.A1).toBe('O2');
+  });
+});
+
+describe('Activated abilities through the shared engine (player)', () => {
+  const KING = 'card-hero-48'; // By Any Means
+  const KILLSWITCH = 'card-hero-58'; // Dictate Call-In
+  const base = createInitialState();
+  const dictate = Object.values(base.cardsById).find(
+    (c) => c.type === 'A' && c.allegiance === 'Dictate' && (c.level ?? 1) <= 2 && c.id !== KING,
+  )!;
+  const nonHero = Object.values(base.cardsById).find((c) => c.type === 'B')!;
+
+  it('By Any Means: picks an ally on the field as the cost, sends it to Replen, grants an attack', () => {
+    vi.useFakeTimers();
+    const store = createGameStore({ ...base, phase: 'main', board: { ...base.board, A1: KING, A2: dictate.id } });
+    store.getState().activateAbility(KING, 0);
+    expect(store.getState().abilityTargeting).toMatchObject({ step: 'cost' });
+    store.getState().chooseAbilityCost([dictate.id]);
+    const s = store.getState();
+    expect(s.abilityTargeting).toBeNull();
+    expect(s.board.A2).toBeNull();
+    expect(s.replen).toContain(dictate.id);
+    expect(s.bonusAttacks[KING]).toBe(1);
+    vi.useRealTimers();
+  });
+
+  it('Dictate Call-In: Sets the picked Hero; declining still resolves the reveal', () => {
+    vi.useFakeTimers();
+    const deck = [...base.deck.filter((id) => ![KILLSWITCH, dictate.id, nonHero.id].includes(id)).slice(0, 3), nonHero.id, dictate.id, 'card-x'];
+    const make = () => createGameStore({ ...base, phase: 'main', deck, board: { ...base.board, A1: KILLSWITCH } });
+
+    const picked = make();
+    picked.getState().activateAbility(KILLSWITCH, 1);
+    expect(picked.getState().abilityTargeting).toMatchObject({ step: 'target' });
+    picked.getState().chooseAbilityTargets([dictate.id]);
+    expect(picked.getState().board.A2).toBe(dictate.id);
+    expect(picked.getState().replen).toEqual([nonHero.id, 'card-x']);
+
+    const declined = make();
+    declined.getState().activateAbility(KILLSWITCH, 1);
+    declined.getState().cancelAbilityTargeting();
+    const s = declined.getState();
+    expect(s.abilityTargeting).toBeNull();
+    expect(s.deck).toHaveLength(3);
+    expect(s.replen).toEqual([nonHero.id, dictate.id, 'card-x']);
+    expect(s.usedActivatedAbilities[KILLSWITCH]).toEqual(['Dictate Call-In']);
+    vi.useRealTimers();
+  });
+});
+
 describe('P8 activated abilities (targeted cost: Quick Reload)', () => {
   // Riko (card-hero-43) ability 1: "Quick Reload: Once per turn, you can send 1
   // card from your Hand to Replen: select another Infantry Hero you control;
@@ -1548,9 +1618,9 @@ describe('P8 activated abilities (targeted cost: Quick Reload)', () => {
     const store = withDuo();
     const beforeAcc = effectiveStats(store.getState(), 'A2').acc.value;
     store.getState().activateAbility(RIKO, 1);
-    expect(store.getState().abilityTargeting).toMatchObject({ sourceCardId: RIKO, step: 'cost', costCardId: null });
+    expect(store.getState().abilityTargeting).toMatchObject({ sourceCardId: RIKO, step: 'cost', costCardIds: [] });
     store.getState().chooseAbilityCost(COST);
-    expect(store.getState().abilityTargeting).toMatchObject({ step: 'target', costCardId: COST });
+    expect(store.getState().abilityTargeting).toMatchObject({ step: 'target', costCardIds: [COST] });
     store.getState().chooseAbilityTarget(ALLY);
     const s = store.getState();
     expect(s.abilityTargeting).toBeNull();
@@ -2230,7 +2300,7 @@ describe('set permissions in the store', () => {
     const s = store.getState();
     expect(s.board.A1).toBeNull();
     expect(s.replen).toContain('card-hero-1');
-    expect(s.pendingSummon).toEqual({ cardId: 'card-hero-52', setKind: 'replen', materials: 1 });
+    expect(s.pendingSummon).toMatchObject({ cardId: 'card-hero-52', setKind: 'replen', materials: 1 });
   });
 
   it('Rapid Deployment: Riko is Normal Set straight into a slot', () => {
@@ -2245,6 +2315,33 @@ describe('set permissions in the store', () => {
     store.getState().dropCard('card-hero-43', 'A1');
     expect(store.getState().board.A1).toBe('card-hero-43');
     expect(store.getState().pendingTribute).toBeNull();
+  });
+
+  it('Shadow Hack: a Jackal Infiltrator used to Replen Set a Jackal offers to mill the CPU', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const [hack, other, king] = ['card-hero-34', 'card-hero-1', 'card-hero-48'];
+    const store = createGameStore({
+      ...base,
+      hand: [king],
+      deck: base.deck.filter((id) => ![hack, other, king].includes(id)),
+      board: { ...base.board, A1: hack, A2: other },
+      phase: 'main',
+    });
+    store.getState().beginDrag(king);
+    store.getState().dropCard(king, 'A3');
+    store.getState().confirmTributeSummon(['A1', 'A2']);
+    store.getState().placePendingSummon('A3');
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    expect(store.getState().abilityPrompt).toMatchObject({ cardId: hack, abilityName: 'Shadow Hack' });
+    const oppDeck = store.getState().opponentDeck;
+    store.getState().resolveAbilityPrompt(true);
+    const s = store.getState();
+    expect(s.graveyard).toContain(hack);
+    expect(s.replen).not.toContain(hack);
+    expect(s.opponentReplen).toEqual([oppDeck[oppDeck.length - 1]]);
+    expect(s.opponentDeck).toHaveLength(oppDeck.length - 1);
+    vi.useRealTimers();
   });
 });
 describe('B-card spells', () => {
@@ -2455,6 +2552,154 @@ describe('B-card spells', () => {
     expect(store.getState().hand).toEqual([spell]);
     expect(store.getState().abilityCardsPlayed).toBe(0);
     vi.useRealTimers();
+  });
+
+  it('Disarm: destroys the chosen enemy Weapon', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const spell = 'card-ability-17';
+    const oc = Object.values(base.opponentCards);
+    const enemy = oc.find((c) => c.type === 'A')!.id;
+    const weapon = oc.find((c) => c.type === 'C' && c.subType === 'Weapon')!.id;
+    const store = createGameStore({
+      ...base,
+      hand: [spell],
+      deck: base.deck.filter((id) => id !== spell),
+      phase: 'battle',
+      turn: 2,
+      opponentBoard: { ...base.opponentBoard, O1: enemy },
+      opponentCBoard: { ...base.opponentCBoard, OC1: weapon },
+    });
+    cast(store, spell);
+    expect(store.getState().spellChoice).toMatchObject({ kind: 'destroyEnemyEquip', options: [weapon] });
+    store.getState().resolveSpellChoice(weapon);
+    const s = store.getState();
+    expect(s.opponentCBoard.OC1).toBeNull();
+    expect(s.opponentGraveyard).toContain(weapon);
+    expect(s.opponentBoard.O1).toBe(enemy);
+    vi.useRealTimers();
+  });
+
+  it('Unfortunate Standoff: pick your Hero, then an enemy of equal or lower Level; both are destroyed', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const spell = 'card-ability-14';
+    const mine = Object.values(base.cardsById).filter((c) => c.type === 'A').sort((a, b) => (b.level ?? 1) - (a.level ?? 1))[0];
+    const enemy = Object.values(base.opponentCards).find((c) => c.type === 'A' && (c.level ?? 1) <= (mine.level ?? 1))!;
+    const store = createGameStore({
+      ...base,
+      hand: [spell],
+      deck: base.deck.filter((id) => id !== spell && id !== mine.id),
+      phase: 'battle',
+      turn: 2,
+      board: { ...base.board, A1: mine.id },
+      opponentBoard: { ...base.opponentBoard, O1: enemy.id },
+    });
+    cast(store, spell);
+    expect(store.getState().spellChoice).toMatchObject({ kind: 'standoffOwn', options: [mine.id] });
+    store.getState().resolveSpellChoice(mine.id);
+    expect(store.getState().spellChoice).toMatchObject({ kind: 'standoffEnemy', options: [enemy.id] });
+    store.getState().resolveSpellChoice(enemy.id);
+    const s = store.getState();
+    expect(s.spellChoice).toBeNull();
+    expect(s.board.A1).toBeNull();
+    expect(s.graveyard).toContain(mine.id);
+    expect(s.opponentBoard.O1).toBeNull();
+    expect(s.opponentGraveyard).toContain(enemy.id);
+    vi.useRealTimers();
+  });
+
+  it('Ruined Patrol: picked revealed Hero to Replen, the rest to GY, then tutor a Jackal and Disturb', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const spell = 'card-ability-4';
+    const isJackal = (id: string) => base.cardsById[id].name.includes('Jackal');
+    const all = Object.keys(base.cardsById);
+    const heroes = all.filter((id) => base.cardsById[id].type === 'A' && !isJackal(id)).slice(0, 3);
+    const jackal = all.find((id) => base.cardsById[id].type === 'A' && isJackal(id))!;
+    const rest = base.deck.filter((id) => id !== spell && id !== jackal && !heroes.includes(id) && !isJackal(id));
+    // Deck end is the top: three non-Jackal Heroes on top, a Jackal deeper down.
+    const deck = [jackal, ...rest, ...heroes];
+    const store = createGameStore({ ...base, hand: [spell], deck, phase: 'battle', turn: 2 });
+    cast(store, spell);
+    const sc = store.getState().spellChoice!;
+    expect(sc.kind).toBe('revealHeroes');
+    expect([...sc.options].sort()).toEqual([...heroes].sort());
+    store.getState().resolveSpellChoice(heroes[0]);
+    vi.advanceTimersByTime(5000);
+    const s = store.getState();
+    expect(s.replen).toContain(heroes[0]);
+    expect(s.graveyard).toEqual(expect.arrayContaining([heroes[1], heroes[2]]));
+    expect(s.hand).toEqual([jackal]);
+    expect(s.replen).toHaveLength(2); // picked Hero + Disturb
+    vi.useRealTimers();
+  });
+
+  it('Team Contingency: send a Hero to the GY, then tutor a Hero of the same Allegiance', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const spell = 'card-ability-5';
+    const fodder = Object.values(base.cardsById).find((c) => c.type === 'A' && c.allegiance)!;
+    const same = base.deck.filter((id) => id !== fodder.id && base.cardsById[id].type === 'A' && base.cardsById[id].allegiance === fodder.allegiance);
+    expect(same.length).toBeGreaterThan(0);
+    const deck = base.deck.filter((id) => id !== spell && id !== fodder.id);
+    const top = [...deck].reverse().find((id) => same.includes(id))!;
+    const store = createGameStore({ ...base, hand: [spell, fodder.id], deck, phase: 'main' });
+    cast(store, spell);
+    expect(store.getState().spellChoice).toMatchObject({ kind: 'sendOwnHero', options: [fodder.id] });
+    store.getState().resolveSpellChoice(fodder.id);
+    vi.advanceTimersByTime(5000);
+    const s = store.getState();
+    expect(s.graveyard).toContain(fodder.id);
+    expect(s.hand).toContain(top);
+    expect(s.replen).toHaveLength(1);
+    vi.useRealTimers();
+  });
+
+  describe('Alliance of Zero', () => {
+    const setup = () => {
+      const base = createInitialState();
+      const spell = 'card-ability-11';
+      const dictate = Object.values(base.cardsById).find((c) => c.type === 'A' && c.allegiance === 'Dictate')!.id;
+      const zero = Object.values(base.cardsById).find((c) => c.type === 'A' && c.name.includes('Zero') && c.id !== dictate)!.id;
+      const store = createGameStore({
+        ...base,
+        hand: [spell, zero],
+        deck: base.deck.filter((id) => id !== spell && id !== dictate && id !== zero),
+        graveyard: [dictate],
+        playerGySentTurn: { [dictate]: 2 },
+        phase: 'main',
+        turn: 3,
+      });
+      return { store, spell, dictate, zero };
+    };
+
+    it('recovers a Dictate Hero sent to the GY last turn, then sends a Zero from Hand', () => {
+      vi.useFakeTimers();
+      const { store, spell, dictate, zero } = setup();
+      cast(store, spell);
+      expect(store.getState().spellChoice).toMatchObject({ kind: 'recoverSentLastTurn', options: [dictate], optional: true });
+      store.getState().resolveSpellChoice(dictate);
+      expect(store.getState().spellChoice).toMatchObject({ kind: 'sendFromHand' });
+      store.getState().resolveSpellChoice(zero);
+      const s = store.getState();
+      expect(s.hand).toContain(dictate);
+      expect(s.hand).not.toContain(zero);
+      expect(s.graveyard).toContain(zero);
+      vi.useRealTimers();
+    });
+
+    it('declining the optional recovery fizzles the rest', () => {
+      vi.useFakeTimers();
+      const { store, spell, dictate, zero } = setup();
+      cast(store, spell);
+      store.getState().resolveSpellChoice(null);
+      const s = store.getState();
+      expect(s.spellChoice).toBeNull();
+      expect(s.graveyard).toContain(dictate);
+      expect(s.hand).toContain(zero);
+      vi.useRealTimers();
+    });
   });
 });
 

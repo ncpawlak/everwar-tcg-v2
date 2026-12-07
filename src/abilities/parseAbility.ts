@@ -80,7 +80,9 @@ export function parseSelector(phrase: string): HeroSelector | null {
   if (!heroWord && !family) return null;
   const sel: HeroSelector = { side: enemy ? 'enemy' : 'ally' };
   if (quant && /^(other|another)$/i.test(quant)) sel.excludeSelf = true;
-  if (family) sel.family = family;
+  // A quoted allegiance ("Dictate") names the allegiance, not a card-name family.
+  if (family && new RegExp(`^(${ALLEGIANCES})$`, 'i').test(family) && !allegiance) sel.allegiance = family;
+  else if (family) sel.family = family;
   if (allegiance) sel.allegiance = allegiance;
   if (subType) sel.subType = subType;
   return sel;
@@ -213,11 +215,16 @@ export function parseCost(text: string): AbilityCost | null {
   if (m) return { kind: 'sendHandToReplen', count: Number(m[1]) };
   m = t.match(/^send (\d+) cards? from your Replen to the GY$/i);
   if (m) return { kind: 'sendReplenToGraveyard', count: Number(m[1]) };
-  m = t.match(/^discard (\d+) cards?(?: from your Hand)?$/i);
-  if (m) return { kind: 'discardHand', count: Number(m[1]) };
+  m = t.match(/^discard (up to )?(\d+) cards?(?: from your Hand)?$/i);
+  if (m) return m[1] ? { kind: 'discardHand', count: Number(m[2]), upTo: true } : { kind: 'discardHand', count: Number(m[2]) };
   if (/^discard the top card of your Deck$/i.test(t)) return { kind: 'discardDeckTop', count: 1 };
   if (/^destroy 1 other Hero you control$/i.test(t)) return { kind: 'destroyOtherAlly' };
   if (/^destroy this Hero$/i.test(t)) return { kind: 'destroySelf' };
+  m = t.match(/^send 1 (other .+? you control) to Replen$/i);
+  if (m) {
+    const target = parseSelector(m[1]);
+    return target ? { kind: 'sendAllyToReplen', target } : null;
+  }
   return null;
 }
 
@@ -242,6 +249,20 @@ export function parseActivatedEffect(text: string): AbilityEffect | null {
   if (gy) return { kind: 'recoverFromGraveyard', cardType: /^hero$/i.test(gy[1]) ? 'A' : 'C' };
 
   if (/^this Hero's Armor Bars cannot be reduced$/i.test(t)) return { kind: 'armorBarsLock' };
+
+  const extra = t.match(/^this Hero can make (\d+) additional attacks? this turn( for each card discarded)?$/i);
+  if (extra) return extra[2] ? { kind: 'extraAttacks', count: Number(extra[1]), perCost: true } : { kind: 'extraAttacks', count: Number(extra[1]) };
+
+  const fromDeck = t.match(/^Normal Set the top "([^"]+)" Special Hero from your Deck, then Disturb your Deck$/i);
+  if (fromDeck) return { kind: 'setFromDeck', family: fromDeck[1] };
+
+  const reveal = t.match(
+    /^(?:you can )?reveal the top (\d+) cards of your Deck, Normal Set 1 (.+?) Normal Hero among them, then send the remaining cards to Replen$/i,
+  );
+  if (reveal) {
+    const target = parseSelector(`${reveal[2]} Hero`);
+    return target ? { kind: 'revealSetFromDeck', count: Number(reveal[1]), target } : null;
+  }
 
   const [selectText, rest] = t.split(/;\s*/, 2);
   if (rest !== undefined) {
@@ -279,18 +300,25 @@ export function parseActivatedEffect(text: string): AbilityEffect | null {
  */
 const ACTIVATED_RULE: ParseRule = {
   parse: (body, name, raw) => {
-    const m = body.match(/^Once per turn, (you can )?(.+)\.$/i);
+    const m = body.match(/^(?:While (.+?), once per turn|Once per turn), (you can )?(.+)\.$/i);
     if (!m) return null;
-    let rest = m[2];
+    let conditions: AbilityCondition[] | undefined;
+    if (m[1]) {
+      const parsed = parseCondition(m[1]);
+      if (!parsed) return null;
+      conditions = parsed;
+    }
+    const youCan = m[2];
+    let rest = m[3];
     let cost: AbilityCost | undefined;
     const colon = rest.indexOf(': ');
     if (colon >= 0) {
-      if (!m[1]) return null;
+      if (!youCan) return null;
       const parsed = parseCost(rest.slice(0, colon));
       if (!parsed) return null;
       cost = parsed;
       rest = rest.slice(colon + 2);
-    } else if (m[1]) {
+    } else if (youCan) {
       // "you can <effect>" with no cost: only the GY-recovery shape uses it.
       rest = `you can ${rest}`;
     }
@@ -307,6 +335,7 @@ const ACTIVATED_RULE: ParseRule = {
     const ir: AbilityIR = { name, raw, trigger: 'activated', oncePerTurn: true, effect, constraints: [] };
     if (cost) ir.cost = cost;
     if (duration) ir.duration = duration;
+    if (conditions?.length) ir.conditions = conditions;
     return ir;
   },
 };

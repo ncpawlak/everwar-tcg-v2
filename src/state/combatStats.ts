@@ -198,11 +198,12 @@ export function effectiveStats(state: GameState, aSlot: SlotId): EffectiveStats 
 
   const selfBuff = aId ? state.activatedStatBuffs[aId] : undefined;
   const turnBuff = aId ? state.turnStatBuffs?.[aId] : undefined;
+  const debuff = aId ? state.enemyStatDebuffs?.[aId] : undefined;
   const equip = slotEquipBonus(state, 'player', aSlot);
 
   const line = (stat: StatKey): StatLine => {
     const aDelta = card ? playerAuraDelta(state, card, stat) : 0;
-    const sDelta = (selfBuff?.[stat] ?? 0) + (turnBuff?.[stat] ?? 0);
+    const sDelta = (selfBuff?.[stat] ?? 0) + (turnBuff?.[stat] ?? 0) + (debuff?.[stat] ?? 0);
     const delta = aDelta + sDelta + equip[stat];
     return { value: base[stat] + delta, delta };
   };
@@ -226,12 +227,14 @@ export function opponentEffectiveStats(state: GameState, oppSlot: OppSlotId): Ef
 
 
   const debuff = aId ? state.enemyStatDebuffs?.[aId] : undefined;
+  const selfBuff = aId ? state.activatedStatBuffs?.[aId] : undefined;
   const turnBuff = aId ? state.oppTurnStatBuffs?.[aId] : undefined;
   const equip = slotEquipBonus(state, 'opponent', oppSlot);
   const line = (stat: StatKey): StatLine => {
     const delta =
       (card ? opponentAuraDelta(state, card, stat) : 0) +
       (debuff?.[stat] ?? 0) +
+      (selfBuff?.[stat] ?? 0) +
       (turnBuff?.[stat] ?? 0) +
       equip[stat];
     return { value: base[stat] + delta, delta };

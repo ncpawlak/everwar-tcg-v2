@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import type { Card } from '../state/types';
 import { abilityLabel, equipmentLabel, equipmentStatLine } from '../state/abilities';
-import { abilityZones, activatedAbilityViews } from '../abilities/activated';
+import { activatedAbilityViews } from '../abilities/activated';
+import { parseAbilities } from '../abilities/parseAbility';
 import { RARITY_COLOR, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
 import { cardFaceDataUrl } from '../cards/cardFaceTexture';
 
@@ -31,33 +32,21 @@ export function InspectionPanel() {
   const rarityColor = shown ? RARITY_COLOR[shown.rarity] : '#888';
   const faceUrl = useMemo(() => (shown ? cardFaceDataUrl(shown) : null), [shown]);
 
-  // Activated-ability wiring: gate on the live store so the "Activate" affordance
-  // only appears on the player's own board Hero during its Main phase.
-  const isPlayerMain = useGameStore((s) => s.activePlayer === 'player' && s.phase === 'main');
-  const onPlayerBoard = useGameStore(
-    (s) => s.selectedCardId !== null && Object.values(s.board).includes(s.selectedCardId),
-  );
-  const usedNames = useGameStore((s) =>
-    s.selectedCardId ? s.usedActivatedAbilities[s.selectedCardId] : undefined,
-  );
+  // Activated-ability wiring: the shared engine decides which lines can be
+  // triggered now. Encoded as one flag char per ability ('a' activatable,
+  // 'u' spent, '-' neither) so the selector stays a primitive.
   const activateAbility = useGameStore((s) => s.activateAbility);
-  const hand = useGameStore((s) => s.hand);
-  const replen = useGameStore((s) => s.replen);
-  const deck = useGameStore((s) => s.deck);
-  const graveyard = useGameStore((s) => s.graveyard);
-  const opponentBoard = useGameStore((s) => s.opponentBoard);
-  const opponentCards = useGameStore((s) => s.opponentCards);
-  const board = useGameStore((s) => s.board);
-  const cardsById = useGameStore((s) => s.cardsById);
-  const abilityViews =
+  const flags = useGameStore((s) =>
     shown && shown.type === 'A'
-      ? activatedAbilityViews(shown, {
-          isPlayerMain,
-          onPlayerBoard,
-          usedNames: usedNames ?? [],
-          ...abilityZones({ board, cardsById, hand, replen, deck, graveyard, opponentBoard, opponentCards }),
-        })
-      : [];
+      ? activatedAbilityViews(s, shown).map((v) => (v.activatable ? 'a' : v.used ? 'u' : '-')).join('')
+      : '',
+  );
+  const abilityViews = useMemo(() => (shown?.type === 'A' ? parseAbilities(shown.abilities) : []), [shown]).map((ir, i) => ({
+    ir,
+    isActivated: ir.trigger === 'activated',
+    activatable: flags[i] === 'a',
+    used: flags[i] === 'u',
+  }));
 
   return (
     <div
