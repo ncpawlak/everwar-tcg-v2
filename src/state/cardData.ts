@@ -241,6 +241,42 @@ export const DICTATE_DECK: readonly DeckEntry[] = [
   { name: "Disarm", count: 1 },
 ];
 
+/**
+ * COALITION — "Echo Overwatch" (Echo + Recon precision): 25 Heroes + 7 Equipment
+ * + 8 Ability = 40. Stacks ACC on Recon/Echo shooters, protects them with Kodiak,
+ * and answers Armor Bars with Armor Piercing Rounds / Snow Viper.
+ */
+export const ECHO_OVERWATCH_DECK: readonly DeckEntry[] = [
+  { name: "Echo Reserve", count: 3 },
+  { name: "Tundra Rifleman", count: 3 },
+  { name: "Ridgewatch Sniper", count: 2 },
+  { name: "Forward Spotter", count: 1 },
+  { name: "Subzero Marksman", count: 3 },
+  { name: "Arctic Paratrooper", count: 2 },
+  { name: "Siege Technician", count: 2 },
+  { name: "Glacial Engineer", count: 1 },
+  { name: "Frostline Medic", count: 1 },
+  { name: "Echo 1: Hill", count: 1 },
+  { name: "Echo 2: Kodiak", count: 1 },
+  { name: "Echo 3: Parka", count: 1 },
+  { name: "Echo 4: Riko", count: 1 },
+  { name: "Devil Dog 1: Sandman", count: 1 },
+  { name: "Devil Dog 4: Brick", count: 1 },
+  { name: "Snow Viper", count: 1 },
+  { name: "PSR", count: 2 },
+  { name: "Headhunter", count: 1 },
+  { name: "AX15", count: 1 },
+  { name: "Wingman", count: 1 },
+  { name: "Tankwalker", count: 1 },
+  { name: "Mobile Ammo Carrier", count: 1 },
+  { name: "Snowmobile Transport", count: 2 },
+  { name: "Armor Piercing Rounds", count: 2 },
+  { name: "Wind Adjustments", count: 1 },
+  { name: "Disarm", count: 1 },
+  { name: "Battlefield Scavenge", count: 1 },
+  { name: "Team Contingency", count: 1 },
+];
+
 /** Rarity accent chosen by Hero level so higher-level Heroes read as rarer. */
 const RARITY_BY_LEVEL: Record<number, Rarity> = { 1: 'Common', 2: 'Rare', 3: 'Epic', 4: 'Legendary' };
 
@@ -342,11 +378,12 @@ export function buildCatalog(makeId: (word: string, n: number) => CardId): Recor
 }
 
 /**
- * Expand a decklist into concrete card instances against a catalog. The first
+ * Expand a decklist into concrete card instances against a catalog. Unique
+ * cards are limited to 1 copy per deck. The first
  * copy of a card reuses its canonical catalog id; extra copies get suffixed
  * instance ids (`<baseId>-c2`, `-c3`, ...) cloned from the catalog entry.
  */
-function buildDeckFromList(
+export function buildDeckFromList(
   list: readonly DeckEntry[],
   catalog: Record<CardId, Card>,
 ): { cards: Record<CardId, Card>; deck: CardId[] } {
@@ -357,6 +394,9 @@ function buildDeckFromList(
   for (const { name, count } of list) {
     const baseId = idByName.get(name);
     if (!baseId) throw new Error(`Deck references unknown card: ${name}`);
+    if (catalog[baseId].unique && count > 1) {
+      throw new Error(`Deck has ${count} copies of unique card: ${name} (max 1)`);
+    }
     for (let k = 0; k < count; k++) {
       const id: CardId = k === 0 ? baseId : (`${baseId}-c${k + 1}` as CardId);
       if (k > 0) cards[id] = { ...catalog[baseId], id };
@@ -368,16 +408,19 @@ function buildDeckFromList(
 
 /**
  * Build the player deck: the full catalog registered under `card-*` ids, with the
- * COALITION "Arctic Vanguard" 40-card decklist selected as the draw pile and
+ * COALITION "Echo Overwatch" 40-card decklist selected as the draw pile and
  * SHUFFLED on startup. `rand` is injectable so tests can seed a deterministic
  * order; production uses `Math.random`.
  */
-export function createInitialCards(rand: () => number = Math.random): {
+export function createInitialCards(
+  rand: () => number = Math.random,
+  decklist: readonly DeckEntry[] = ECHO_OVERWATCH_DECK,
+): {
   cardsById: Record<CardId, Card>;
   deck: CardId[];
 } {
   const catalog = buildCatalog((word, n) => `card-${word}-${n}` as CardId);
-  const { cards: dup, deck } = buildDeckFromList(COALITION_DECK, catalog);
+  const { cards: dup, deck } = buildDeckFromList(decklist, catalog);
   const cardsById = { ...catalog, ...dup };
   return { cardsById, deck: shuffleArray(deck, rand) };
 }
@@ -422,10 +465,14 @@ export function createEmptyOppCBoard(): GameState['opponentCBoard'] {
   return { OC1: null, OC2: null, OC3: null, OC4: null };
 }
 
-/** A fresh game state: full catalog, shuffled Coalition draw pile, empty board,
- *  no drag. `rand` is injectable so tests can seed a deterministic shuffle. */
-export function createInitialState(rand: () => number = Math.random): GameState {
-  const { cardsById, deck } = createInitialCards(rand);
+/** A fresh game state: full catalog, shuffled player draw pile (`playerDeck`,
+ *  default Echo Overwatch), empty board, no drag. `rand` is injectable so tests
+ *  can seed a deterministic shuffle. */
+export function createInitialState(
+  rand: () => number = Math.random,
+  playerDeck: readonly DeckEntry[] = ECHO_OVERWATCH_DECK,
+): GameState {
+  const { cardsById, deck } = createInitialCards(rand, playerDeck);
   const { opponentBoard } = createInitialOpponents();
   const oppDeck = createOpponentDeck(rand);
   const opponentDeck = [...oppDeck.deck];
