@@ -65,8 +65,9 @@ function conditionHolds(cond: AbilityCondition, source: Card, field: SideField):
   }
 }
 
-const allHold = (conds: AbilityCondition[] | undefined, source: Card, field: SideField) =>
-  (conds ?? []).every((c) => conditionHolds(c, source, field));
+/** Do all of an ability's `While …` conditions hold for `source` on `field`? */
+export const allHold = (conds: AbilityCondition[] | undefined, source: Card, field: SideField | Card[]) =>
+  (conds ?? []).every((c) => conditionHolds(c, source, toField(field)));
 
 /**
  * Collect the passive stat-auras active for one side. Sources are the side's

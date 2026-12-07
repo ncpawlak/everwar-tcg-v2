@@ -8,13 +8,15 @@
  * New chain payoffs plug in as another `PAYOFFS` rule.
  */
 
-import type { AbilityCost } from '../abilities/abilityIR';
+import type { AbilityCost, AuraStat, SetKind } from '../abilities/abilityIR';
 import type { Card, CardId, GameState } from '../state/types';
 import { RULE } from '../abilities/cardRules';
+import { allHold, matchesSelector } from '../abilities/auras';
 import { parseAbilities } from '../abilities/parseAbility';
+import { requiresTribute, tributeSetKind } from '../board/slotRules';
 import { unnervingTag } from '../cards/combatHooks';
-import { cardsOf, heroesOf, heroSlotsOf, heroAt, type Side } from '../cards/sideView';
-import { cardValue, heroValue } from './opponentAI';
+import { cardsOf, heroesOf, heroSlotsOf, heroAt, otherSide, pileOf, type Side } from '../cards/sideView';
+import { cardValue, heroValue } from './values';
 
 export type SendFrom = 'hand' | 'field' | 'replen';
 export type SendTo = 'graveyard' | 'replen';
@@ -110,4 +112,136 @@ export function costMove(cost: AbilityCost | undefined): SendMove | null {
     default:
       return null;
   }
+}
+
+/* ───────────────────────── Material payoffs ───────────────────────── */
+
+/** Rough worth of Disturbing one card from the opponent's Deck. */
+const DISTURB_VALUE = 12;
+
+/**
+ * What `side` gets back when Hero `materialId` is used as material to `kind`
+ * Set `setCard`: its "used as material" trigger (Shadow Hack) plus anything
+ * that chains off being sent to Replen / the GY.
+ */
+export function materialPayoff(s: GameState, side: Side, materialId: CardId, setCard: Card, kind: SetKind): number {
+  const card = cardsOf(s, side)[materialId];
+  if (!card) return 0;
+  let n = sendPayoff(s, side, materialId, { from: 'field', to: kind === 'commit' ? 'graveyard' : 'replen' });
+  for (const ir of parseAbilities(card.abilities ?? [])) {
+    if (ir.trigger !== 'usedAsMaterial' || !(ir.setKinds ?? []).includes(kind)) continue;
+    if (ir.materialFor?.family && !setCard.name.includes(ir.materialFor.family)) continue;
+    if (ir.optional && !usesOptional(s, side)) continue;
+    if (ir.effect.kind === 'opponentDeckTopToReplen' && pileOf(s, otherSide(side), 'deck').length > 0) {
+      n += DISTURB_VALUE * ir.effect.count;
+    }
+  }
+  return n;
+}
+
+/* ───────────────────────── Aura synergy ───────────────────────── */
+
+const STAT_WEIGHT: Record<AuraStat, number> = { hp: 1, dmg: 2, acc: 0.5, armor: 2 };
+/** Share of a Hero's worth that "cannot be targeted for attacks" protects. */
+const PROTECT_SHARE = 0.4;
+/** Weight of synergy with Heroes still in the Hand (they may land later). */
+const ANTICIPATION = 0.5;
+
+/** Worth of the passive auras / protection `heroes` project on each other and
+ *  on `foes`, honoring `While …` conditions and "Only 1 … active" caps. */
+export function auraTotal(heroes: Card[], foes: Card[] = []): number {
+  let total = 0;
+  const counts = new Map<string, number>();
+  for (const src of heroes) {
+    for (const ir of parseAbilities(src.abilities ?? [])) {
+      if (ir.trigger !== 'passive' || !allHold(ir.conditions, src, heroes)) continue;
+      const effects = [ir.effect, ...(ir.riders ?? []).filter((r) => allHold(r.conditions, src, heroes)).map((r) => r.effect)];
+      let worth = 0;
+      for (const e of effects) {
+        if (e.kind === 'statAura') {
+          const ally = e.target.side === 'ally';
+          const hit = (ally ? heroes : foes).filter((h) => matchesSelector(h, e.target, e.target.side, src.id)).length;
+          worth += hit * (ally ? e.amount : -e.amount) * STAT_WEIGHT[e.stat];
+        } else if (e.kind === 'untargetable') {
+          worth += heroes
+            .filter((h) => matchesSelector(h, e.target, 'ally', src.id))
+            .reduce((n, h) => n + PROTECT_SHARE * heroValue(h), 0);
+        }
+      }
+      if (!worth) continue;
+      const cap = ir.constraints.find((c) => c.kind === 'maxActiveByName');
+      if (cap) {
+        const seen = counts.get(cap.name) ?? 0;
+        if (seen >= cap.max) continue;
+        counts.set(cap.name, seen + 1);
+      }
+      total += worth;
+    }
+  }
+  return total;
+}
+
+const fieldCards = (s: GameState, side: Side, without: readonly CardId[] = []) =>
+  heroesOf(s, side)
+    .filter((h) => !without.includes(h.id))
+    .map((h) => h.card);
+
+/**
+ * How much aura value Setting `card` adds on `side`'s field (after `without`
+ * leave it, e.g. tribute materials): its auras on allies plus allies' auras on
+ * it. Heroes still in the Hand count at a discount, so Shield of Zero is
+ * worth more while "Zero" Specials wait to be Set.
+ */
+export function auraSynergy(s: GameState, side: Side, card: Card, without: readonly CardId[] = []): number {
+  const field = fieldCards(s, side, without);
+  const foes = fieldCards(s, otherSide(side));
+  const now = auraTotal([...field, card], foes) - auraTotal(field, foes);
+  const cards = cardsOf(s, side);
+  const hand = pileOf(s, side, 'hand')
+    .map((id) => cards[id])
+    .filter((c): c is Card => c?.type === 'A' && c.id !== card.id);
+  if (!hand.length) return now;
+  const later = auraTotal([...field, ...hand, card], foes) - auraTotal([...field, ...hand], foes);
+  return now + ANTICIPATION * Math.max(0, later - now);
+}
+
+/** Aura value `side` loses if `ids` leave its field. */
+export function auraLoss(s: GameState, side: Side, ids: readonly CardId[]): number {
+  const foes = fieldCards(s, otherSide(side));
+  return auraTotal(fieldCards(s, side), foes) - auraTotal(fieldCards(s, side, ids), foes);
+}
+
+/* ───────────────────────── Set-path setup ───────────────────────── */
+
+/** Share of a locked tribute Hero's worth credited to the Hero that unlocks it. */
+const SETUP_SHARE = 0.3;
+
+/** Could some subset of `mats` tribute Set `card` (level sum or a material
+ *  permission like Troop Lead's "Replen Set with 1 Infantry Hero")? */
+export function canTributeWith(card: Card, mats: readonly Card[]): boolean {
+  for (let mask = 1; mask < 1 << mats.length; mask++) {
+    if (tributeSetKind(card, mats.filter((_, i) => mask & (1 << i)))) return true;
+  }
+  return false;
+}
+
+/**
+ * Bonus for Setting `card` because it meets the Set condition of a tribute
+ * Hero in the Hand that nothing on the field meets yet — e.g. an Infantry Hero
+ * so Sandman's Troop Lead can Replen Set him next turn, or the level that
+ * completes a level-sum tribute. Look for the condition first, then Set.
+ */
+export function setupBonus(s: GameState, side: Side, card: Card): number {
+  const field = fieldCards(s, side);
+  const names = new Set(field.map((c) => c.name));
+  const cards = cardsOf(s, side);
+  let best = 0;
+  for (const id of pileOf(s, side, 'hand')) {
+    const t = cards[id];
+    if (!t || t.id === card.id || t.type !== 'A' || !requiresTribute(t)) continue;
+    if (t.unique && (names.has(t.name) || t.name === card.name)) continue;
+    if (canTributeWith(t, field) || !canTributeWith(t, [...field, card])) continue;
+    best = Math.max(best, SETUP_SHARE * heroValue(t));
+  }
+  return best;
 }

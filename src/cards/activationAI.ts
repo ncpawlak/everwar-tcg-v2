@@ -8,7 +8,7 @@ import type { CardId, Difficulty, GameState, OppSlotId, SlotId } from '../state/
 import type { AbilityIR } from '../abilities/abilityIR';
 import { parseAbilities } from '../abilities/parseAbility';
 import { cardValue, heroValue } from '../ai/opponentAI';
-import { byFodder, costMove, sendCost } from '../ai/chainAI';
+import { byFodder, costMove, sendCost, sendPayoff } from '../ai/chainAI';
 import { effectiveStats, heroBars, heroCanAttack, opponentEffectiveStats } from '../state/combatStats';
 import { activationUsable, costOptions, costPick, maxTargets, targetOptions } from './activationEngine';
 import { cardsOf, heroesOf, otherSide, pileOf, slotOfHero, type Side } from './sideView';
@@ -18,6 +18,8 @@ export interface ActivationPlan {
   ir: AbilityIR;
   costIds: CardId[];
   targetIds: CardId[];
+  /** Paying the cost sets off a chain payoff (Unnerving Survival…). */
+  chains: boolean;
 }
 
 const statsOf = (s: GameState, side: Side, slot: string) =>
@@ -71,7 +73,8 @@ function planOne(s: GameState, side: Side, sourceId: CardId, ir: AbilityIR, d: D
   const chained = costIds.length > 0 && costIds.every((id) => costOf(id) <= 0);
   const handOk = !handCost || hard || hand.length >= 3 || chained;
   const targets = targetOptions(s, side, sourceId, ir);
-  const plan = (targetIds: CardId[] = []): ActivationPlan => ({ sourceId, ir, costIds, targetIds });
+  const chains = !!move && costIds.some((id) => sendPayoff(s, side, id, move) > 0);
+  const plan = (targetIds: CardId[] = []): ActivationPlan => ({ sourceId, ir, costIds, targetIds, chains });
   const self = hpOf(s, side, sourceId);
   const e = ir.effect;
 
@@ -89,7 +92,11 @@ function planOne(s: GameState, side: Side, sourceId: CardId, ir: AbilityIR, d: D
         .map((id) => ({ id, missing: hpOf(s, side, id).max - hpOf(s, side, id).cur }))
         .filter((t) => t.missing >= Math.min(e.amount, handCost ? 20 : 10))
         .sort((a, b) => b.missing - a.missing)[0];
-      return hurt ? plan([hurt.id]) : null;
+      if (hurt) return plan([hurt.id]);
+      // The cost alone is worth it (Zero-Soldier Replen → GY): heal whoever is lowest.
+      const missing = (id: CardId) => hpOf(s, side, id).max - hpOf(s, side, id).cur;
+      const any = [...targets].sort((a, b) => missing(b) - missing(a))[0];
+      return chains && any ? plan([any]) : null;
     }
     case 'recoverFromGraveyard': {
       const best = targets.filter((id) => !costIds.includes(id)).sort((a, b) => cardValue(cards[b]) - cardValue(cards[a]))[0];
@@ -136,13 +143,13 @@ function planOne(s: GameState, side: Side, sourceId: CardId, ir: AbilityIR, d: D
 }
 
 /** The next activated ability `side` (CPU) wants to use this Main phase. */
-export function cpuActivationPlan(s: GameState, side: Side, d: Difficulty): ActivationPlan | null {
+export function cpuActivationPlan(s: GameState, side: Side, d: Difficulty, chainsOnly = false): ActivationPlan | null {
   if (d === 'easy') return null;
   for (const h of heroesOf(s, side)) {
     for (const ir of parseAbilities(h.card.abilities)) {
       if (ir.trigger !== 'activated' || !activationUsable(s, side, h.id, ir)) continue;
       const p = planOne(s, side, h.id, ir, d);
-      if (p) return p;
+      if (p && (!chainsOnly || p.chains)) return p;
     }
   }
   return null;

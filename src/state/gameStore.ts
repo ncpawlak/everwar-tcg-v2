@@ -1647,9 +1647,9 @@ export function createGameStore(
 
       /** The next once-per-turn activated ability the CPU (Normal/Hard) wants,
        *  resolved through the shared activation engine. */
-      const planOppActivation = (): OppAbility | null => {
+      const planOppActivation = (chainsOnly = false): OppAbility | null => {
         const s = get();
-        const plan = cpuActivationPlan(s, 'opponent', cpuDifficulty());
+        const plan = cpuActivationPlan(s, 'opponent', cpuDifficulty(), chainsOnly);
         if (!plan) return null;
         const { sourceId, ir, costIds, targetIds } = plan;
         const name = s.opponentCards[sourceId]?.name ?? ir.name;
@@ -1664,9 +1664,10 @@ export function createGameStore(
       /**
        * One CPU Main-phase play, re-reading the live board each time. Easy plays
        * at most one card of each type (Hero, Equipment, Ability) per turn, never
-       * tribute Sets, and casts last. Normal/Hard first cast searching spells (so
+       * tribute Sets, and casts last. Normal/Hard first use an activation that
+       * sets off a chain, tribute if the field is full, cast searching spells (so
        * the new cards can be Set this turn), then tribute Set, fill every open
-       * column with their strongest Heroes, and equip until nothing is left.
+       * column with their best Heroes, and equip until nothing is left.
        */
       const opponentPlayStep = (played: Record<CardType, number>, done: () => void): CardType | null => {
         if (!oppActive() || get().winner) return null;
@@ -1676,16 +1677,29 @@ export function createGameStore(
         const can = (t: CardType) => !easy || played[t] === 0;
 
         const settle = () => setTimeout(done, OPP_PLAY_STEP_MS);
+        const tribute = (plan: TributePlan) => {
+          const mats = plan.materials.flatMap((o) => (s.opponentBoard[o] ? [s.opponentBoard[o]!] : []));
+          oppTributeSet(plan);
+          afterOppSet(plan.cardId, plan.kind, mats, done);
+          return 'A' as const;
+        };
+        if (!easy) {
+          // Chain first: an activation whose cost sets off a payoff (Zero-Soldier
+          // re-Setting itself) goes before Sets fill the slot it needs.
+          const chain = planOppActivation(true);
+          if (chain) {
+            runOppAbilities([chain], done);
+            return 'A';
+          }
+          // A full field opens a slot by tributing before spending cards on spells.
+          const early = can('A') && OPP_SLOT_IDS.every((o) => s.opponentBoard[o]) ? planTribute(s, d) : null;
+          if (early && early.materials.length >= 2) return tribute(early);
+        }
         if (!easy && castOppSpell('main', done)) return 'B';
 
         if (can('A')) {
           const plan = planTribute(s, d);
-          if (plan) {
-            const mats = plan.materials.flatMap((o) => (s.opponentBoard[o] ? [s.opponentBoard[o]!] : []));
-            oppTributeSet(plan);
-            afterOppSet(plan.cardId, plan.kind, mats, done);
-            return 'A';
-          }
+          if (plan) return tribute(plan);
           const slot = OPP_SLOT_IDS.find((o) => !s.opponentBoard[o]);
           const cardId = slot ? pickFreeHero(s, d) : null;
           if (slot && cardId) {

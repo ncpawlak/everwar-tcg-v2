@@ -3,31 +3,15 @@ import { requiresTribute, setThisTurn, tributeSetKind } from '../board/slotRules
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
 import { equipAllowedOn } from '../abilities/cardRules';
+import { cardValue, equipValue, heroValue } from './values';
+import { auraLoss, auraSynergy, materialPayoff, setupBonus } from './chainAI';
+
+export { cardValue, equipValue, heroValue };
 
 /**
  * Pure CPU decision helpers. The store executes the chosen plays; everything
  * here only reads state so it can be unit tested in isolation.
  */
-
-/** Rough Hero strength used to rank plays, tributes and targets. */
-export function heroValue(card: Card | undefined): number {
-  if (!card || card.type !== 'A') return 0;
-  return (
-    (card.hp ?? 0) +
-    2 * (card.dmg ?? 0) +
-    0.5 * (card.acc ?? 0) +
-    2 * (card.armor ?? 0) +
-    8 * (card.armorBars ?? 0) +
-    5 * (card.level ?? 1)
-  );
-}
-
-/** Rough Equipment strength (its stat bonuses). */
-export function equipValue(card: Card | undefined): number {
-  const e = card?.equipStats;
-  if (!e) return 0;
-  return (e.hp ?? 0) + 2 * (e.dmg ?? 0) + 0.5 * (e.acc ?? 0) + 2 * (e.armor ?? 0) + 8 * (e.armorBars ?? 0);
-}
 
 /** Should the CPU send its opening hand back? Easy never does; Normal when it
  *  holds no free (non-tribute) Hero; Hard when it holds fewer than two. */
@@ -67,22 +51,29 @@ export function planTribute(s: GameState, difficulty: Difficulty): TributePlan |
     .filter((c) => !(c.unique && onField.some((f) => f.card.name === c.name)))
     .sort((a, b) => heroValue(b) - heroValue(a));
   for (const card of candidates) {
-    let best: { slots: OppSlotId[]; kind: SetKind; cost: number } | null = null;
+    let best: { slots: OppSlotId[]; kind: SetKind; cost: number; gain: number } | null = null;
     for (let mask = 1; mask < 1 << field.length; mask++) {
       const picked = field.filter((_, i) => mask & (1 << i));
       const kind = tributeSetKind(card, picked.map((p) => p.card));
       if (!kind) continue;
-      const cost = picked.reduce((acc, p) => acc + heroValue(p.card), 0);
-      if (!best || cost < best.cost) best = { slots: picked.map((p) => p.slot), kind, cost };
+      const ids = picked.map((p) => p.card.id);
+      // Materials cost their worth and the auras they carry, minus what chains
+      // off using them (Shadow Hack, send-to-pile triggers).
+      const cost =
+        picked.reduce((acc, p) => acc + heroValue(p.card) - materialPayoff(s, 'opponent', p.card.id, card, kind), 0) +
+        auraLoss(s, 'opponent', ids);
+      const gain = heroValue(card) + auraSynergy(s, 'opponent', card, ids);
+      if (!best || cost - gain < best.cost - best.gain) best = { slots: picked.map((p) => p.slot), kind, cost, gain };
     }
     if (!best) continue;
-    if (difficulty === 'hard' && heroValue(card) <= best.cost * 0.85) continue;
+    if (difficulty === 'hard' && best.gain <= best.cost * 0.85) continue;
     return { cardId: card.id, materials: best.slots, kind: best.kind };
   }
   return null;
 }
 
-/** The free Hero the CPU should Set next (Easy: first in hand; else strongest). */
+/** The free Hero the CPU should Set next (Easy: first in hand; else the best
+ *  by stats, aura synergy with the field, and Set conditions it unlocks). */
 export function pickFreeHero(s: GameState, difficulty: Difficulty): CardId | null {
   const onField = new Set(
     OPP_SLOT_IDS.flatMap((o) => {
@@ -96,7 +87,11 @@ export function pickFreeHero(s: GameState, difficulty: Difficulty): CardId | nul
   });
   if (free.length === 0) return null;
   if (difficulty === 'easy') return free[0];
-  return free.reduce((a, b) => (heroValue(s.opponentCards[b]) > heroValue(s.opponentCards[a]) ? b : a));
+  const score = (id: CardId) => {
+    const c = s.opponentCards[id];
+    return heroValue(c) + auraSynergy(s, 'opponent', c) + setupBonus(s, 'opponent', c);
+  };
+  return free.reduce((a, b) => (score(b) > score(a) ? b : a));
 }
 
 export interface EquipPlan {
@@ -129,12 +124,6 @@ export function planEquip(s: GameState, difficulty: Difficulty): EquipPlan | nul
   }
   const target = slotsFor(best[0]).reduce((a, b) => (heroValue(heroOf(b)) > heroValue(heroOf(a)) ? b : a));
   return { cardId: best[0], slot: toSlot(target) };
-}
-
-/** Any card's rough worth (Heroes by stats, Equipment by bonuses, Abilities flat). */
-export function cardValue(c: Card | undefined): number {
-  if (!c) return 0;
-  return c.type === 'A' ? heroValue(c) : c.type === 'C' ? equipValue(c) + 10 : 15;
 }
 
 export interface AttackInputs {
