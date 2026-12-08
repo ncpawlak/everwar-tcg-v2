@@ -8,7 +8,7 @@ import { parseAbilities } from '../abilities/parseAbility';
 import { beginStep, finishStep } from './spellEngine';
 import { applyActivation, holoMarkAcc } from './activationEngine';
 import { applyOnSetPick, deckTopCards, reorderDeckTop } from './onSetEngine';
-import { continuousEndOfTurn, targetDesignationMill } from './continuousCards';
+import { activateScavenge, continuousEndOfTurn, scavengeActivatable, targetDesignationMill } from './continuousCards';
 
 const base = createInitialState();
 const mine = (n: string) => Object.values(base.cardsById).find((c) => c.name === n)!;
@@ -79,16 +79,30 @@ describe('Ability Cards outside the decklists', () => {
     expect(wind.patch.turnStatBuffs?.[engineer.id]).toBeUndefined();
   });
 
-  it('Battlefield Scavenge pulls the top Replen card each End and breaks at 2 counters', () => {
+  it('Battlefield Scavenge: player activates once per turn, breaks at 2 counters; CPU auto-uses it at End', () => {
     const scav = mine('Battlefield Scavenge');
     let s: GameState = { ...base, turn: 1, board: { ...base.board, ...empty, B1: scav.id }, hand: [], replen: ['r1', 'r2'], graveyard: [] };
-    s = { ...s, ...continuousEndOfTurn(s, 'player').patch };
+    expect(continuousEndOfTurn(s, 'player').patch.hand).toBeUndefined();
+    expect(scavengeActivatable(s, 'player', scav.id)).toBe(true);
+    s = { ...s, ...activateScavenge(s, 'player', scav.id)!.patch };
     expect(s.hand).toEqual(['r2']);
     expect(s.counters[scav.id]).toBe(1);
-    s = { ...s, turn: 3, ...continuousEndOfTurn({ ...s, turn: 3 }, 'player').patch };
+    expect(activateScavenge(s, 'player', scav.id)).toBeNull();
+    s = { ...s, turn: 3 };
+    s = { ...s, ...activateScavenge(s, 'player', scav.id)!.patch };
     expect(s.hand).toEqual(['r2', 'r1']);
     expect(s.board.B1).toBeNull();
     expect(s.graveyard).toContain(scav.id);
+
+    const oppScav = opp('Battlefield Scavenge');
+    const o: GameState = {
+      ...base,
+      turn: 2,
+      opponentBBoard: { ...base.opponentBBoard, OB1: oppScav.id },
+      opponentHand: [],
+      opponentReplen: ['x1'],
+    };
+    expect(continuousEndOfTurn(o, 'opponent').patch.opponentHand).toEqual(['x1']);
   });
 
   it('Reinforcement Chopper draws the top Coalition Special Hero at 3 counters', () => {

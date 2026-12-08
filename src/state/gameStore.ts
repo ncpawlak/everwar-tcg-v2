@@ -61,7 +61,8 @@ import { beginStep, finishStep, pierceTag, type StepResult } from '../cards/spel
 import { cpuSpellPick, cpuSpellWorthIt } from '../cards/spellAI';
 import { applyMaterialTrigger, applyOnSetAuto, applyOnSetPick, cpuOnSetPick, materialTriggers, onSetAutoUsable, onSetNeedsPick, onSetOptions, onSetTriggers, reorderDeckTop, type OnSetResult } from '../cards/onSetEngine';
 import { slotOfHero, taggedThisTurn } from '../cards/sideView';
-import { continuousEndOfTurn, isKnownContinuous, targetDesignationMill } from '../cards/continuousCards';
+import { activateScavenge, continuousEndOfTurn, isKnownContinuous, targetDesignationMill } from '../cards/continuousCards';
+import { continuousActivatableNow } from '../abilities/activated';
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
 import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
@@ -221,6 +222,9 @@ export interface GameActions {
    * board, the ability is an activated one, and (if once-per-turn) it hasn't
    * been used this turn. */
   activateAbility: (cardId: CardId, abilityIndex: number) => void;
+  /** Activate a face-up player Continuous Ability Card (Battlefield Scavenge).
+   *  No-op unless `continuousActivatableNow`. */
+  activateContinuous: (cardId: CardId) => void;
   /** During an ability's `cost` step, pay with the picked card(s) (from the
    *  Hand, Replen or field, per the cost) and advance to the `target` step or
    *  resolve. No-op unless the pick is legal for the cost. */
@@ -2257,6 +2261,13 @@ export function createGameStore(
         return;
       }
       finishActivation(cardId, ir, [], []);
+    },
+
+    activateContinuous: (cardId) => {
+      const s = get();
+      if (!continuousActivatableNow(s, cardId)) return;
+      const r = activateScavenge(s, 'player', cardId);
+      if (r) set({ ...r.patch, notice: makeNotice(r.notice) });
     },
 
     chooseAbilityCost: (picked) => {

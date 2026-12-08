@@ -8,7 +8,7 @@ import { MotionCard } from '../animation/MotionCard';
 import { CardView } from '../cards/CardView';
 import { playerFxKey } from '../fx/cardMotion';
 import { projectingAuraCardIds } from '../abilities/auras';
-import { hasAvailableActivated } from '../abilities/activated';
+import { continuousActivatableNow, hasAvailableActivated } from '../abilities/activated';
 
 // Shared across every CardEntity: computed once per store update, not per card.
 const auraIdsOf = perSnapshot((s) => projectingAuraCardIds(playerField(s)));
@@ -43,10 +43,11 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
       // appears once the card has settled onto the field.
       const onPlayerBoard = boardIdsOf(state).has(cardId);
       const activatable =
-        card?.type === 'A' &&
-        onPlayerBoard &&
-        state.summon?.cardId !== cardId &&
-        hasAvailableActivated(state, card);
+        (card?.type === 'A' &&
+          onPlayerBoard &&
+          state.summon?.cardId !== cardId &&
+          hasAvailableActivated(state, card)) ||
+        (card?.type === 'B' && onPlayerBoard && continuousActivatableNow(state, cardId));
       return {
         px, py, pz, rx, ry, rz,
         config: visual.config,

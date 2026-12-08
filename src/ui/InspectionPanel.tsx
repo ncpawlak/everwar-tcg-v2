@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import type { Card } from '../state/types';
 import { abilityLabel, equipmentLabel, equipmentStatLine } from '../state/abilities';
-import { activatedAbilityViews } from '../abilities/activated';
+import { activatedAbilityViews, continuousActivatableNow } from '../abilities/activated';
 import { parseAbilities } from '../abilities/parseAbility';
 import { RARITY_COLOR, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
 import { cardFaceDataUrl } from '../cards/cardFaceTexture';
@@ -36,6 +36,8 @@ export function InspectionPanel() {
   // triggered now. Encoded as one flag char per ability ('a' activatable,
   // 'u' spent, '-' neither) so the selector stays a primitive.
   const activateAbility = useGameStore((s) => s.activateAbility);
+  const activateContinuous = useGameStore((s) => s.activateContinuous);
+  const contActivatable = useGameStore((s) => !!shown && shown.type === 'B' && continuousActivatableNow(s, shown.id));
   const flags = useGameStore((s) =>
     shown && shown.type === 'A'
       ? activatedAbilityViews(s, shown).map((v) => (v.activatable ? 'a' : v.used ? 'u' : '-')).join('')
@@ -386,6 +388,27 @@ export function InspectionPanel() {
                 }}
               >
                 {shown.effect}
+                {contActivatable && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 8 }}>
+                    <button
+                      type="button"
+                      onClick={() => selectedId && activateContinuous(selectedId)}
+                      style={{
+                        fontSize: 10,
+                        fontWeight: 800,
+                        letterSpacing: 0.4,
+                        color: '#1a1200',
+                        background: '#ffb020',
+                        border: 'none',
+                        borderRadius: 5,
+                        padding: '3px 8px',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ACTIVATE
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
