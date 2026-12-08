@@ -21,6 +21,7 @@
 ## [Unreleased]
 
 #### Added
+- **Start menu**: the game now opens on a Start menu with **Play** and **Configure**. Play leads into the existing deck → difficulty selection and then the match (with a Back button on deck selection); Configure opens a new Configure screen (placeholder for now) with Back to the menu. Pre-game screen routing lives in a small `useScreenStore` (`src/app/screenStore.ts`).
 - **CPU speed-up** button: a ▶▶ **CPU 1×/2×/3×** pill (top-left, next to Graphics/Motion, saved locally) makes the opponent's whole turn — phase steps, card reveals, dice, End dwell and its phase banners — run 2× or 3× faster. Your own turn's pacing is unchanged.
 - Animation polish (`src/fx/`): optional HDR bloom post-processing, ACES tone mapping, CSS vignette, trauma-based camera shake, GPU particle bursts, and a shared UI flash clock.
   - Performance: a **Graphics: Standard/High** toggle (top-left, saved locally). Standard (default) renders directly for full frame rate; High adds half-resolution bloom with light MSAA (`?nofx` forces it off). Particle pools skip GPU uploads while empty and no longer allocate per particle each frame; canvas DPR is capped at 1.5.
