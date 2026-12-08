@@ -140,6 +140,39 @@ works the same for the player and the CPU.
 - **Elimination:** a Hero at **0 HP** is eliminated at the end of Resolution. It and its linked Equipment go to its owner's GY.
 - **HP** is tracked per card, and a Hero that is not damaged has its full effective HP. Effective stats are base stats + Equipment + auras + turn buffs and debuffs (`combatStats.ts`).
 
+### Per-Hero Miss DMG (approved rule, not implemented yet; [#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10))
+
+Until this ships, `main` uses the flat ×0.5 miss in the table above.
+
+- **Two damage stats.** Every Hero has a **DMG** (hit damage) and a **Miss DMG**.
+  - Both are multiples of 10, and 0 ≤ Miss DMG ≤ DMG.
+  - Card faces show both as `HIT/MISS`, for example `100/0` or `50/50`.
+- **Damage by roll outcome:**
+  - **Fumble:** 0.
+  - **Miss:** Miss DMG.
+  - **Normal hit:** DMG.
+  - **Crit:** 2 × DMG.
+- **Default Miss DMG** is DMG ÷ 2, rounded **down** to a multiple of 10 (DMG 70 → Miss DMG 30). This keeps all tabletop math in tens.
+- **Modifiers apply to both values in full.** Equipment, auras and turn buffs or debuffs that change DMG change Miss DMG by the same amount, to a minimum of 0. Example: a 50/50 Hero with +20 DMG Equipment becomes 70/70.
+- **Everything else about misses is unchanged.**
+  - A miss is not a Hit.
+  - An intact Armor Bar soaks a miss without breaking.
+  - Flat Armor is subtracted.
+  - Armor Piercing Rounds send Miss DMG straight to HP.
+- **Design roles (guidelines):**
+  - **Sniper:** Miss DMG 0, high DMG.
+  - **Heavy:** Miss DMG about ¼ of DMG.
+  - **Grazer:** Miss DMG = DMG, lower DMG.
+  - When a card's Miss DMG moves away from the default, adjust its DMG so expected damage at its ACC stays about the same.
+- **Data:**
+  - A Miss DMG column in the stat sheet and in `cardData.ts`.
+  - A Miss DMG field in the Configure builder.
+  - The CPU will score attacks by expected damage (ACC × hit / miss / crit odds), not raw DMG.
+- **Why:**
+  - Each Hero rolls a single d20, so a 0-damage miss is a big swing. Under that older rule, 37% of rolls did nothing.
+  - Per-Hero values keep chip damage while letting cards opt into all-or-nothing (snipers) or reliable (grazers) play.
+  - A 6,000-game headless sim showed little change in overall balance: games about 0.3–0.6 half-turns shorter, with the comeback rate and the hero-lead effect unchanged.
+
 ## 9. Scoring and winning
 
 - **Elimination in combat:** when a Hero is eliminated in Resolution, the attacking side scores **points equal to that Hero's level**. Heroes removed by Ability effects (e.g. Unfortunate Standoff) don't score.

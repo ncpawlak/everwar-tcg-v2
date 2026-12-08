@@ -14,9 +14,9 @@
 | **Active branch** | `main` at `45ca8e7` (merge of PR #13, Configure screen). Work happens on per-feature branches merged by PR |
 | **In-flight** | **Planned only, nothing in code yet:**
   - **Comeback / Last Stand scoring change**: a simulation is in progress.
-  - **Per-Hero hit/miss damage**: an optional `missDmg` stat that defaults to half of `dmg`, building on the dice miss rule ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)).
+  - **Per-Hero hit/miss damage**: approved rule, written in `spec.md` §8 ("Per-Hero Miss DMG"). Every Hero gets a Miss DMG in tens, defaulting to DMG ÷ 2 rounded down. DMG modifiers apply to both values in full. Not implemented yet ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)).
 
-  `spec.md` describes `main` |
+  Apart from that marked subsection, `spec.md` describes `main` |
 | **Last milestone** | The Start menu (PR #12) and the Configure screen with the card catalog and card builder (PR #13), after the dice change (PR #11) and the CPU speed-up (PR #9) |
 | **Blocked on** | Nothing |
 | **Next up** | Pick the next direction from the open plans above, or from the known gaps below |
