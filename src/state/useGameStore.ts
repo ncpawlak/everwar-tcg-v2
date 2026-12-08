@@ -1,11 +1,13 @@
 import { useStore } from 'zustand';
 import { createGameStore, type GameStore } from './gameStore';
+import { useCpuSpeed } from './cpuSpeed';
 
 /**
  * Single shared game store instance for the React app, plus a typed hook.
- * Tests use `createGameStore()` directly for isolation; the app uses this one.
+ * Tests use `createGameStore()` directly for isolation; the app uses this one,
+ * paced by the player's CPU speed-up preference.
  */
-export const gameStore = createGameStore();
+export const gameStore = createGameStore(undefined, { cpuSpeed: () => useCpuSpeed.getState().speed });
 
 export function useGameStore<T>(selector: (state: GameStore) => T): T {
   return useStore(gameStore, selector);

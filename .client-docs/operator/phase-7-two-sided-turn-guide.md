@@ -58,6 +58,8 @@ On its Main phase the opponent:
 
 It plays **one of each type per turn**, one card at a time with a short pause between them so you can see each summon. Then at Battle it **focus-fires your weakest / lowest-HP A-cards**.
 
+**Speeding up the CPU:** the **▶▶ CPU 1×** pill (top-left, next to Graphics/Motion) cycles the opponent's turn speed **1× → 2× → 3×**. Every pause, reveal, dice roll and phase banner on the CPU's turn runs that many times faster; your own turn is unchanged. The setting is saved locally and can be changed mid-turn.
+
 This phase the opponent uses **free summons only** — it does not tribute or play a Commander yet.
 
 ---

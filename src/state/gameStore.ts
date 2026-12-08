@@ -358,10 +358,24 @@ export type GameStore = GameState & GameActions;
 /** How a Hero was just Set, for its On-Set and used-as-material triggers. */
 type SetInfo = { kind: SetKind; materials: number; materialIds?: CardId[] };
 
+export interface GameStoreOptions {
+  /** CPU speed-up multiplier (≥ 1), read live. Defaults to 1×. */
+  cpuSpeed?: () => number;
+}
+
 export function createGameStore(
   initial: GameState = createInitialState(),
+  options: GameStoreOptions = {},
 ): StoreApi<GameStore> {
   const store = createStore<GameStore>((set, get) => {
+    /** Current CPU speed-up factor while the opponent's turn runs, else 1. */
+    const cpuPace = () =>
+      get().activePlayer === 'opponent' ? Math.max(1, options.cpuSpeed?.() ?? 1) : 1;
+    // CPU speed-up: shadows the global so every delay scheduled during the
+    // opponent's auto-turn (phase steps, plays, dice, End dwell) runs
+    // `cpuPace()`× faster. The player's own turn keeps its normal pacing.
+    const setTimeout = (fn: () => void, ms = 0) => globalThis.setTimeout(fn, ms / cpuPace());
+
     /**
      * Start an animated shuffle. `gather` optionally folds other cards (a pile
      * or the hand) into the deck first; the deck then spreads into two piles and
@@ -1837,7 +1851,8 @@ export function createGameStore(
           set((s) => ({ phase: 'main', phaseAnnounce: s.phaseAnnounce + 1 }));
           const played: Record<CardType, number> = { A: 0, B: 0, C: 0 };
           opponentMainPhase(played, (elapsed) =>
-            setTimeout(() => opponentBattlePhase(played), Math.max(0, OPP_MAIN_DURATION_MS - elapsed)),
+            // `elapsed` is wall-clock (already sped up); convert to paced ms.
+            setTimeout(() => opponentBattlePhase(played), Math.max(0, OPP_MAIN_DURATION_MS - elapsed * cpuPace())),
           );
         }, OPP_PHASE_STEP_MS);
       };
