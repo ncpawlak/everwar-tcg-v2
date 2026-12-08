@@ -12,7 +12,16 @@
 |-------|-------|
 | **Current phase / gate** | Everwar TCG · **Phase 8 "Fractured Front"** — card set, ability engine, two constructed decks, CPU AI and animation polish are on `main` (last released version **0.10.3**; animation polish + extra catalog abilities sit under `[Unreleased]` in `CHANGELOG.md`). A full playable match against the CPU works end to end |
 | **Active branch** | `main` at `5455c6d` (merge of PR #9, CPU speed-up). Work happens on per-feature branches merged by PR |
-| **In-flight** | Separate sessions are planning a **dice-swing change** and a **comeback / scoring change**. Also planned: separate hit and miss damage per Hero, through an optional `missDmg` stat that defaults to half of `dmg` and builds on the dice-swing miss rule ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)). None of these has shipped; the rules in `spec.md` describe the current code |
+| **In-flight** | **In PR:** the **dice change** (branch `npawlakel-dice-miss-half-damage`, `283c6e3`):
+  - A miss deals half damage minus Armor. An Armor Bar soaks a miss without breaking.
+  - A roll of 1 is a Fumble for 0 damage, replacing Glancing.
+  - Misses aren't Hits, so on-hit effects don't trigger.
+
+  `spec.md` §8 already describes these rules. **Planned:**
+  - A **comeback / scoring change**.
+  - Separate hit and miss damage per Hero, through an optional `missDmg` stat that defaults to half of `dmg` and builds on the dice miss rule ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)).
+
+  None of these is on `main` yet. `spec.md` describes `main`, except for §8 dice, which follows the in-PR rules and is flagged there |
 | **Last milestone** | CPU speed-up (PR #9), after the animation polish (PR #8): Graphics Standard/High and Motion Full/Reduced toggles, summon god-rays, landing impacts, combat lunge/recoil and impact FX, destruction burst, battle targeting UX, hand playable rim and hover tilt, YOUR TURN / ENEMY TURN sweep |
 | **Blocked on** | Nothing |
 | **Next up** | Pick the next direction from the open plans above, or from the known gaps below |
