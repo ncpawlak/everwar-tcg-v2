@@ -23,6 +23,7 @@ import { CameraShake } from '../fx/CameraShake';
 import { PostFx } from '../fx/PostFx';
 import { GroundFx } from '../fx/GroundFx';
 import { LandingFx } from '../fx/LandingFx';
+import { CombatFx } from '../fx/CombatFx';
 
 /**
  * Phase 1 scene composition. Lights + playmat + slots + one CardEntity per card
@@ -77,6 +78,7 @@ export function GameScene() {
       <OpeningDeal />
       <GroundFx />
       <LandingFx />
+      <CombatFx />
       <ParticleLayer layer="normal" />
       <ParticleLayer layer="additive" />
       <CameraShake />

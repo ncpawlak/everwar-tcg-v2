@@ -6,6 +6,7 @@ import { playerField } from '../state/combatStats';
 import { selectCardVisual } from '../animation/poseSelectors';
 import { MotionCard } from '../animation/MotionCard';
 import { CardView } from '../cards/CardView';
+import { playerFxKey } from '../fx/cardMotion';
 import { projectingAuraCardIds } from '../abilities/auras';
 import { hasAvailableActivated } from '../abilities/activated';
 
@@ -67,7 +68,7 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
   );
 
   return (
-    <MotionCard pose={pose} config={v.config} scale={v.scale}>
+    <MotionCard pose={pose} config={v.config} scale={v.scale} fxKey={playerFxKey(cardId)}>
       <CardView
         card={v.card}
         auraActive={v.auraActive}

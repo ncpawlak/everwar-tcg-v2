@@ -4,6 +4,9 @@ import { addTrauma, decayTrauma, getTrauma, resetTrauma, shakeOffset, TRAUMA_DEC
 import { aliveCount, createPool, emitBurst, particleVisual, stepPool, type BurstSpec } from './particles/particleSim';
 import { landingPoint, landingWeight } from './LandingFx';
 import { shockwave, shockwaves, stepShockwaves } from './shockwaves';
+import { clearCardMotion, kick, LUNGE_MS, LUNGE_STRIKE_MS, lungeCurve, RECOIL_MS, sampleCardMotion } from './cardMotion';
+import { freshHits, hitInfo } from './CombatFx';
+import type { GameState } from '../state/types';
 
 describe('flashAt', () => {
   it('starts dark, peaks early in the period, and repeats', () => {
@@ -106,5 +109,44 @@ describe('shockwaves', () => {
     expect(shockwaves.length).toBe(1);
     stepShockwaves(0.3);
     expect(shockwaves.length).toBe(0);
+  });
+});
+
+describe('combat card motion', () => {
+  it('lunge winds back, strikes at the strike frame, and returns home', () => {
+    expect(lungeCurve(0)).toBe(0);
+    expect(lungeCurve(0.1)).toBeLessThan(0);
+    expect(lungeCurve(LUNGE_STRIKE_MS / LUNGE_MS)).toBeCloseTo(1);
+    expect(lungeCurve(0.999)).toBeCloseTo(0, 2);
+  });
+
+  it('kicks offset the card toward the target, flash on recoil, then expire', () => {
+    clearCardMotion();
+    kick('t', 'lunge', [0, -2], { amp: 0.5, now: 0 });
+    const strike = sampleCardMotion('t', LUNGE_STRIKE_MS);
+    expect(strike.z).toBeCloseTo(-0.5);
+    expect(strike.x).toBeCloseTo(0);
+    kick('r', 'recoil', [1, 0], { now: 0 });
+    expect(sampleCardMotion('r', 20).flash).toBeGreaterThan(0.5);
+    expect(sampleCardMotion('t', LUNGE_MS + 1)).toEqual({ x: 0, y: 0, z: 0, flash: 0 });
+    expect(sampleCardMotion('r', RECOIL_MS + 1).flash).toBe(0);
+  });
+});
+
+describe('combat hits', () => {
+  it('freshHits reports only new or increased damage', () => {
+    expect(freshHits({ O1: 40, O2: 20 }, { O1: 40 })).toEqual([['O2', 20]]);
+    expect(freshHits({ O1: 70 }, { O1: 40 })).toEqual([['O1', 30]]);
+    expect(freshHits({}, { O1: 40 })).toEqual([]);
+  });
+
+  it('hitInfo lists connecting attackers and flags crits', () => {
+    const s = {
+      attackTargets: { A1: 'O2', A2: 'O2', A3: 'O1' },
+      board: { A1: 'h1', A2: 'h2', A3: 'h3' },
+      resolutionResults: { A1: { outcome: 'crit' }, A2: { outcome: 'miss' }, A3: { outcome: 'normal' } },
+    } as unknown as GameState;
+    expect(hitInfo(s, 'opponent', 'O2')).toEqual({ attackers: [{ slot: 'A1', fxKey: 'p:h1' }], crit: true });
+    expect(hitInfo(s, 'opponent', 'O1').crit).toBe(false);
   });
 });

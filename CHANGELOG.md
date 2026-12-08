@@ -25,6 +25,8 @@
   - UI rule: **flashing = the player can act here**, **solid = a state is on**. Drag/summon target slots, attack-ready Heroes and the amber pile flash in sync; turn frame, declared attacks and Armor glow are solid.
   - Summon reveal: the flat gold ripple is replaced by turning god-rays, a backlight glow and rising motes (crimson for opponent reveals).
   - Landing: a summoned card hits its slot with dust, sparks, a mat shockwave and a camera jolt scaled by Hero level.
+  - Combat: attackers wind up and lunge at their target; on the strike the target recoils with a hit flash, impact sparks and a ring burst, and the camera jolts by damage (crits hit harder and show a gold "CRITICAL" number). Damage numbers punch in oversized and drift up.
+  - Destruction: the X-slash now glows and is followed by embers, smoke and a heavy crimson shockwave.
 - Abilities for catalog cards outside the two decklists now work for player and CPU:
   - Battle Ability Cards: 10x Scope, Wind Adjustments, Armor Piercing Rounds (ignores Armor Bars/Value).
   - Equipment: Thermal Recon Drone (+10 ACC per enemy Hero), High-Ground Deployment (Recon-only; unarmed attackers can't target), Deployable Cover (auto −40 incoming), Mobile Ammo Carrier (auto extra attack after a damaging hit).

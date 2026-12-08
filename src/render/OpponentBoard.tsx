@@ -10,6 +10,7 @@ import { Edges } from '@react-three/drei';
 import { MotionCard } from '../animation/MotionCard';
 import { selectOpponentCardVisual } from '../animation/poseSelectors';
 import { CardView } from '../cards/CardView';
+import { opponentFxKey } from '../fx/cardMotion';
 import { opponentSummonFromPose } from '../board/layout';
 import { heroBars, heroMaxBars, heroArmor, opponentEffectiveStats, opponentField } from '../state/combatStats';
 import { projectingAuraCardIds } from '../abilities/auras';
@@ -65,6 +66,7 @@ export function OpponentBoard() {
             pose={visual.pose}
             config={visual.config}
             scale={visual.scale}
+            fxKey={opponentFxKey(id)}
             from={visual.zone === 'summon' ? opponentSummonFromPose() : undefined}
           >
             <CardView
