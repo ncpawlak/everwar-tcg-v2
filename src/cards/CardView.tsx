@@ -7,6 +7,7 @@ import { CARD_HEIGHT, CARD_THICKNESS, CARD_WIDTH } from '../board/boardConfig';
 import type { Card } from '../state/types';
 import { getCardBackTexture } from './cardBackTexture';
 import { getCardFaceTexture } from './cardFaceTexture';
+import { PlayableRim } from '../render/HandCardFx';
 
 /**
  * 3D card: a gunmetal body with a single painted face texture (see
@@ -171,8 +172,14 @@ export function CardView({
   showcasing = false,
   armorBars,
   faceHidden = false,
+  playable = false,
+  dimmed = false,
 }: {
   card: Card;
+  /** Hand card the player can play right now — flashing gold rim. */
+  playable?: boolean;
+  /** Hand card that can't be played in the current window — darkened face. */
+  dimmed?: boolean;
   /** Skip the face artwork (deck cards, buried pile cards): nobody can see it,
    *  so its texture is never painted. */
   faceHidden?: boolean;
@@ -200,6 +207,7 @@ export function CardView({
       {!faceHidden && auraActive && <AuraGlow />}
       {!faceHidden && (activatable || showcasing) && <ActivatableGlow />}
       {!faceHidden && showcasing && <AbilityRipple />}
+      {!faceHidden && playable && <PlayableRim />}
       <mesh geometry={CARD_BODY_GEOMETRY} castShadow receiveShadow raycast={pickable ? undefined : () => null}>
         <meshStandardMaterial color="#2a2f36" roughness={0.45} metalness={0.35} />
       </mesh>
@@ -209,9 +217,10 @@ export function CardView({
           <mesh geometry={FACE_GEOMETRY} position={[0, 0, ZF]} raycast={() => null}>
             <meshStandardMaterial
               map={faceTex}
+              color={dimmed ? '#62666e' : '#ffffff'}
               emissiveMap={faceTex}
               emissive="#ffffff"
-              emissiveIntensity={0.32}
+              emissiveIntensity={dimmed ? 0.06 : 0.32}
               roughness={0.5}
               metalness={0.15}
               alphaTest={0.5}

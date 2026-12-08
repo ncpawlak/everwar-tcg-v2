@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import type { CardId, Pose } from '../state/types';
+import type { CardId, GameState, Pose } from '../state/types';
 import { perSnapshot, useGameStore } from '../state/useGameStore';
 import { playerField } from '../state/combatStats';
 import { selectCardVisual } from '../animation/poseSelectors';
@@ -9,6 +9,8 @@ import { CardView } from '../cards/CardView';
 import { playerFxKey } from '../fx/cardMotion';
 import { projectingAuraCardIds } from '../abilities/auras';
 import { continuousActivatableNow, hasAvailableActivated } from '../abilities/activated';
+import { handCardPlayable, handPlayWindowOpen } from '../state/handPlayable';
+import { HandTilt } from './HandCardFx';
 
 // Shared across every CardEntity: computed once per store update, not per card.
 const auraIdsOf = perSnapshot((s) => projectingAuraCardIds(playerField(s)));
@@ -59,6 +61,7 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
         showcasing: state.abilityShowcase?.cardId === cardId,
         armorBars: state.currentArmorBars[cardId],
         faceHidden: !visual.faceUp || buriedInPile(state.graveyard, cardId) || buriedInPile(state.replen, cardId),
+        ...handFlags(state, cardId),
       };
     }),
   );
@@ -70,14 +73,27 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
 
   return (
     <MotionCard pose={pose} config={v.config} scale={v.scale} fxKey={playerFxKey(cardId)}>
-      <CardView
-        card={v.card}
-        auraActive={v.auraActive}
-        activatable={v.activatable}
-        showcasing={v.showcasing}
-        armorBars={v.armorBars}
-        faceHidden={v.faceHidden}
-      />
+      <HandTilt active={v.tilt}>
+        <CardView
+          card={v.card}
+          auraActive={v.auraActive}
+          activatable={v.activatable}
+          showcasing={v.showcasing}
+          armorBars={v.armorBars}
+          faceHidden={v.faceHidden}
+          playable={v.playable}
+          dimmed={v.dimmed}
+        />
+      </HandTilt>
     </MotionCard>
   );
+}
+
+/** Hand-only presentation: playable glow, unplayable dim, hover tilt. */
+function handFlags(state: GameState, cardId: CardId) {
+  const inHand = state.hand.includes(cardId) && state.dragging?.cardId !== cardId;
+  if (!inHand) return { playable: false, dimmed: false, tilt: false };
+  const open = handPlayWindowOpen(state);
+  const playable = open && handCardPlayable(state, cardId);
+  return { playable, dimmed: open && !playable, tilt: state.hoveredCardId === cardId };
 }

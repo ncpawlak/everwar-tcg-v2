@@ -2,30 +2,50 @@ import type { CSSProperties } from 'react';
 import { useFxSettings } from '../fx/fxSettings';
 
 /**
- * Animation polish — graphics quality toggle. "High" enables the HDR bloom post
- * stack; "Standard" renders directly for a much higher frame rate.
+ * Animation polish — FX settings pills (top-left). "Graphics" toggles the HDR
+ * bloom post stack; "Motion" toggles reduced motion (no shake, tilt or sweeps).
  */
 export function FxQualityToggle() {
   const quality = useFxSettings((s) => s.quality);
   const setQuality = useFxSettings((s) => s.setQuality);
+  const reduced = useFxSettings((s) => s.reducedMotion);
+  const setReduced = useFxSettings((s) => s.setReducedMotion);
   const high = quality === 'high';
   return (
-    <button
-      type="button"
-      style={{ ...STYLE, color: high ? '#f1d27a' : 'rgba(200, 206, 216, 0.75)' }}
-      title={high ? 'Bloom on — may lower frame rate' : 'Bloom off — best performance'}
-      onClick={() => setQuality(high ? 'standard' : 'high')}
-    >
-      Graphics: {high ? 'High' : 'Standard'}
-    </button>
+    <div style={ROW}>
+      <button
+        type="button"
+        style={{ ...PILL, color: high ? ON : OFF }}
+        title={high ? 'Bloom on — may lower frame rate' : 'Bloom off — best performance'}
+        onClick={() => setQuality(high ? 'standard' : 'high')}
+      >
+        Graphics: {high ? 'High' : 'Standard'}
+      </button>
+      <button
+        type="button"
+        style={{ ...PILL, color: reduced ? OFF : ON }}
+        title={reduced ? 'Reduced motion — no shake, tilt or sweeps' : 'Full motion'}
+        onClick={() => setReduced(!reduced)}
+      >
+        Motion: {reduced ? 'Reduced' : 'Full'}
+      </button>
+    </div>
   );
 }
 
-const STYLE: CSSProperties = {
+const ON = '#f1d27a';
+const OFF = 'rgba(200, 206, 216, 0.75)';
+
+const ROW: CSSProperties = {
   position: 'absolute',
   top: 12,
   left: 12,
   zIndex: 10,
+  display: 'flex',
+  gap: 8,
+};
+
+const PILL: CSSProperties = {
   padding: '5px 12px',
   borderRadius: 999,
   background: 'rgba(10, 13, 18, 0.72)',
