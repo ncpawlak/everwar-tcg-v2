@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FLASH_PERIOD_MS, flashAt } from './flash';
 import { addTrauma, decayTrauma, getTrauma, resetTrauma, shakeOffset, TRAUMA_DECAY } from './shake';
-import { aliveCount, createPool, emitBurst, particleVisual, stepPool, type BurstSpec } from './particles/particleSim';
+import { aliveCount, createPool, emitBurst, particleVisual, stepPool, writeVisuals, type BurstSpec } from './particles/particleSim';
 import { landingPoint, landingWeight } from './LandingFx';
 import { shockwave, shockwaves, stepShockwaves } from './shockwaves';
 import { clearCardMotion, kick, LUNGE_MS, LUNGE_STRIKE_MS, lungeCurve, RECOIL_MS, sampleCardMotion } from './cardMotion';
@@ -77,6 +77,22 @@ describe('particle pool', () => {
     emitBurst(p, SPEC, [0, 0, 0]);
     expect(aliveCount(p)).toBe(8);
     expect(p.cursor).toBe(2);
+  });
+
+  it('writeVisuals matches particleVisual and zeroes dead slots; stepPool reports idle', () => {
+    const p = createPool(16);
+    expect(stepPool(p, 0.1)).toBe(0);
+    emitBurst(p, SPEC, [0, 0, 0], () => 0.25);
+    expect(stepPool(p, 0.2)).toBe(10);
+    const sizes = new Float32Array(16).fill(9);
+    const alphas = new Float32Array(16).fill(9);
+    writeVisuals(p, sizes, alphas);
+    for (let i = 0; i < 16; i++) {
+      const v = particleVisual(p, i);
+      expect(sizes[i]).toBeCloseTo(v.size, 5);
+      expect(alphas[i]).toBeCloseTo(v.alpha, 5);
+    }
+    expect(sizes[12]).toBe(0);
   });
 
   it('scales burst size (reduced motion)', () => {

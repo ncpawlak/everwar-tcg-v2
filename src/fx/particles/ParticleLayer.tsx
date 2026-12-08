@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { POOLS } from './burst';
-import { particleVisual, stepPool } from './particleSim';
+import { stepPool, writeVisuals } from './particleSim';
 import type { ParticleLayerId } from './presets';
 
 /**
@@ -68,16 +68,17 @@ export function ParticleLayer({ layer }: { layer: ParticleLayerId }) {
   const fov = (camera as THREE.PerspectiveCamera).fov ?? 50;
   material.uniforms.uScale.value = (size.height * viewport.dpr) / (2 * Math.tan((fov * Math.PI) / 360));
 
+  // Skip GPU uploads while the pool is empty: idle frames cost one cheap scan.
+  const idle = useMemo(() => ({ value: true }), []);
+
   useFrame((_, delta) => {
     const dt = Math.min(delta, 1 / 20);
-    stepPool(pool, dt);
+    const alive = stepPool(pool, dt);
+    if (alive === 0 && idle.value) return;
+    idle.value = alive === 0;
     const sizes = geometry.getAttribute('aSize') as THREE.BufferAttribute;
     const alphas = geometry.getAttribute('aAlpha') as THREE.BufferAttribute;
-    for (let i = 0; i < pool.capacity; i++) {
-      const v = particleVisual(pool, i);
-      sizes.array[i] = v.size;
-      alphas.array[i] = v.alpha;
-    }
+    writeVisuals(pool, sizes.array as Float32Array, alphas.array as Float32Array);
     sizes.needsUpdate = true;
     alphas.needsUpdate = true;
     geometry.getAttribute('position').needsUpdate = true;

@@ -136,10 +136,12 @@ export function emitBurst(
   }
 }
 
-/** Advance every live particle by `dt` seconds. */
-export function stepPool(p: ParticlePool, dt: number): void {
+/** Advance every live particle by `dt` seconds. Returns how many were alive. */
+export function stepPool(p: ParticlePool, dt: number): number {
+  let alive = 0;
   for (let i = 0; i < p.capacity; i++) {
     if (!isAlive(p, i)) continue;
+    alive++;
     p.age[i] += dt;
     const damp = Math.exp(-p.drag[i] * dt);
     const o = i * 3;
@@ -149,6 +151,28 @@ export function stepPool(p: ParticlePool, dt: number): void {
     p.pos[o] += p.vel[o] * dt;
     p.pos[o + 1] += p.vel[o + 1] * dt;
     p.pos[o + 2] += p.vel[o + 2] * dt;
+  }
+  return alive;
+}
+
+/**
+ * Write size + opacity for every particle into GPU attribute arrays without
+ * allocating (same curve as `particleVisual`).
+ */
+export function writeVisuals(p: ParticlePool, sizes: Float32Array, alphas: Float32Array): void {
+  for (let i = 0; i < p.capacity; i++) {
+    const life = p.life[i];
+    const age = p.age[i];
+    if (age >= life) {
+      sizes[i] = 0;
+      alphas[i] = 0;
+      continue;
+    }
+    const t = age / life;
+    const inv = 1 - t;
+    const fadeIn = t < 0.08 ? t / 0.08 : 1;
+    sizes[i] = p.size[i] * (1 + (p.grow[i] - 1) * (1 - inv * inv * inv));
+    alphas[i] = p.alpha[i] * fadeIn * (1 - t * t * t);
   }
 }
 

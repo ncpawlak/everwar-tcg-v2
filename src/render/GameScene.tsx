@@ -24,6 +24,7 @@ import { PostFx } from '../fx/PostFx';
 import { GroundFx } from '../fx/GroundFx';
 import { LandingFx } from '../fx/LandingFx';
 import { CombatFx } from '../fx/CombatFx';
+import { useFxSettings } from '../fx/fxSettings';
 
 /**
  * Phase 1 scene composition. Lights + playmat + slots + one CardEntity per card
@@ -35,6 +36,7 @@ import { CombatFx } from '../fx/CombatFx';
 export function GameScene() {
   const cardsById = useGameStore((s) => s.cardsById);
   const cardIds = Object.keys(cardsById);
+  const highQuality = useFxSettings((s) => s.quality === 'high');
 
   return (
     <>
@@ -82,7 +84,7 @@ export function GameScene() {
       <ParticleLayer layer="normal" />
       <ParticleLayer layer="additive" />
       <CameraShake />
-      {location.search.includes('nofx') ? null : <PostFx />}
+      {highQuality && !location.search.includes('nofx') ? <PostFx /> : null}
     </>
   );
 }

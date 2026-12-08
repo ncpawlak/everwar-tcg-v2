@@ -21,7 +21,8 @@
 ## [Unreleased]
 
 #### Added
-- Animation polish (`src/fx/`): post-processing (HDR bloom, ACES tone mapping, vignette; `?nofx` URL flag to compare), trauma-based camera shake, GPU particle bursts, and a shared UI flash clock.
+- Animation polish (`src/fx/`): optional HDR bloom post-processing, ACES tone mapping, CSS vignette, trauma-based camera shake, GPU particle bursts, and a shared UI flash clock.
+  - Performance: a **Graphics: Standard/High** toggle (top-left, saved locally). Standard (default) renders directly for full frame rate; High adds half-resolution bloom with light MSAA (`?nofx` forces it off). Particle pools skip GPU uploads while empty and no longer allocate per particle each frame; canvas DPR is capped at 1.5.
   - UI rule: **flashing = the player can act here**, **solid = a state is on**. Drag/summon target slots, attack-ready Heroes and the amber pile flash in sync; turn frame, declared attacks and Armor glow are solid.
   - Summon reveal: the flat gold ripple is replaced by turning god-rays, a backlight glow and rising motes (crimson for opponent reveals).
   - Landing: a summoned card hits its slot with dust, sparks, a mat shockwave and a camera jolt scaled by Hero level.

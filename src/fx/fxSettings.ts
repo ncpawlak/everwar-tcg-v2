@@ -5,36 +5,65 @@ import { create } from 'zustand';
  * these never affect rules, only presentation.
  */
 
+/**
+ * standard = direct render (no post stack); high = HDR bloom composer, which
+ * roughly halves frame rate on integrated GPUs.
+ */
+export type FxQuality = 'standard' | 'high';
+
 export interface FxSettings {
   /** Cut camera shake, hit-stop and large particle bursts. */
   reducedMotion: boolean;
   /** Camera-shake multiplier (0 = off). */
   shake: number;
+  quality: FxQuality;
   setReducedMotion: (on: boolean) => void;
+  setQuality: (q: FxQuality) => void;
 }
 
 const STORAGE_KEY = 'everwar.fx';
 
-function initialReducedMotion(): boolean {
+interface Saved {
+  reducedMotion?: boolean;
+  quality?: FxQuality;
+}
+
+function loadSaved(): Saved {
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return !!JSON.parse(saved).reducedMotion;
+    if (saved) return JSON.parse(saved) as Saved;
   } catch {
     /* storage unavailable */
   }
+  return {};
+}
+
+function save(patch: Saved): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...loadSaved(), ...patch }));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function initialReducedMotion(saved: Saved): boolean {
+  if (saved.reducedMotion !== undefined) return !!saved.reducedMotion;
   return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+const saved = loadSaved();
+
 export const useFxSettings = create<FxSettings>((set) => ({
-  reducedMotion: initialReducedMotion(),
+  reducedMotion: initialReducedMotion(saved),
   shake: 1,
+  quality: saved.quality === 'high' ? 'high' : 'standard',
   setReducedMotion: (on) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ reducedMotion: on }));
-    } catch {
-      /* storage unavailable */
-    }
+    save({ reducedMotion: on });
     set({ reducedMotion: on });
+  },
+  setQuality: (quality) => {
+    save({ quality });
+    set({ quality });
   },
 }));
 
