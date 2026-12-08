@@ -20,12 +20,6 @@
 
 ## [Unreleased]
 
-#### Changed
-- Reduced dice swing: a miss (roll above the ACC threshold) now deals **half damage** instead of 0, so attacks almost always chip in. Flat Armor still subtracts from miss damage.
-  - An Armor Bar absorbs a miss completely and is **not** broken by it.
-  - A natural 1 is now a **FUMBLE** (0 damage), replacing the old glancing half-damage roll. Crits and normal hits are unchanged.
-  - A miss is not a Hit: on-hit riders, finishers, Bunker Busting, Disruptive Precision weapon strikes, and bar-ignoring abilities (e.g. Anvil) only trigger on normal hits and crits.
-
 #### Added
 - **CPU speed-up** button: a ▶▶ **CPU 1×/2×/3×** pill (top-left, next to Graphics/Motion, saved locally) makes the opponent's whole turn — phase steps, card reveals, dice, End dwell and its phase banners — run 2× or 3× faster. Your own turn's pacing is unchanged.
 - Animation polish (`src/fx/`): optional HDR bloom post-processing, ACES tone mapping, CSS vignette, trauma-based camera shake, GPU particle bursts, and a shared UI flash clock.
@@ -47,6 +41,10 @@
 - Parse-coverage ratchet lowered to 20 unimplemented lines.
 
 #### Changed
+- Reduced dice swing: a miss (roll above the ACC threshold) now deals **half damage** instead of 0, so attacks almost always chip in. Flat Armor still subtracts from miss damage.
+  - An Armor Bar absorbs a miss completely and is **not** broken by it.
+  - A natural 1 is now a **FUMBLE** (0 damage), replacing the old glancing half-damage roll. Crits and normal hits are unchanged.
+  - A miss is not a Hit: on-hit riders, finishers, Bunker Busting, Disruptive Precision weapon strikes, and bar-ignoring abilities (e.g. Anvil) only trigger on normal hits and crits.
 - Card text aligned with the Set 1 sheet: Target Designation reads "destroy or eliminate" (matching its rule), Subzero Marksman's ability renamed "Echo Target Acquired", Shadow Hack now reads "Disturb 1 card from your opponent's Deck" (same effect).
 
 ## [0.10.3] — Side-agnostic combat hooks
