@@ -3,7 +3,7 @@ import type { Card, CardId, CardType, DeckId, DiceState, Difficulty, GameState, 
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createDeckState, createInitialState, OPENING_HAND_SIZE, otherDeck, PLAYABLE_DECKS } from './cardData';
 import { equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
-import { cheapestHandCard } from '../ai/chainAI';
+import { cheapestHandCard, counterCashIn, damageCounterBonus } from '../ai/chainAI';
 import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind, setThisTurn, equipStandsAlone } from '../board/slotRules';
 import { shuffleArray } from './shuffle';
 import {
@@ -55,7 +55,7 @@ import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
-import { abilityCardUnusable, echoLeadPenalty, equipAllowedOn, equipRestriction, highGroundAllows, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
+import { RULE, abilityCardUnusable, echoLeadPenalty, equipAllowedOn, equipRestriction, highGroundAllows, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
 import { parseSpell, spellCostOptions, type SpellIR } from '../abilities/spells';
 import { beginStep, finishStep, pierceTag, type StepResult } from '../cards/spellEngine';
 import { cpuSpellPick, cpuSpellWorthIt } from '../cards/spellAI';
@@ -998,7 +998,7 @@ export function createGameStore(
           });
           const attackers = OPP_SLOT_IDS.flatMap((o) =>
             s.opponentBoard[o] && heroCanAttack(s, 'opponent', o)
-              ? [{ slot: o, dmg: opponentEffectiveStats(s, o).dmg.value }]
+              ? [{ slot: o, dmg: opponentEffectiveStats(s, o).dmg.value, damageBonus: damageCounterBonus(s, 'opponent', s.opponentBoard[o]!) }]
               : [],
           );
           const plan = planAttacks({ attackers, targets, forced: null, difficulty: cpuDifficulty() });
@@ -1074,12 +1074,28 @@ export function createGameStore(
           set({ notice: makeNotice(`Scavenge The Dead — CPU draws ${sc.n}`) });
           for (let i = 0; i < sc.n; i++) drawOpponentCard();
         }
-        // Opponent Heroes whose damage counters hit the threshold transform now.
+        // "At the end of your turn, place 1 counter on this Hero" (CPU side).
+        set((s) => {
+          const counters = { ...s.counters };
+          let any = false;
+          for (const o of OPP_SLOT_IDS) {
+            const id = s.opponentBoard[o];
+            const ca = id ? counterAbility(s.opponentCards[id]) : null;
+            if (!id || !ca || ca.effect.gain !== 'endOfTurn') continue;
+            counters[id] = (counters[id] ?? 0) + 1;
+            any = true;
+          }
+          return any ? { counters } : {};
+        });
+        // Opponent Heroes whose counters hit the threshold transform now; an
+        // optional payoff (Devil Dog Reinforcement) only when it's an upgrade.
         const st = get();
         for (const o of OPP_SLOT_IDS) {
           const id = st.opponentBoard[o];
           const ca = id ? counterAbility(st.opponentCards[id]) : null;
-          if (id && ca && (st.counters[id] ?? 0) >= ca.effect.threshold) counterTransform('opponent', id);
+          if (!id || !ca || (st.counters[id] ?? 0) < ca.effect.threshold) continue;
+          if (ca.ir.optional && (cpuDifficulty() === 'easy' || !counterCashIn(get(), 'opponent', id))) continue;
+          counterTransform('opponent', id);
         }
         set((s) => {
           // Mirror of the player's End cleanup: non-continuous Ability cards go to the GY.
@@ -1692,8 +1708,12 @@ export function createGameStore(
             return 'A';
           }
           // A full field opens a slot by tributing before spending cards on spells.
-          const early = can('A') && OPP_SLOT_IDS.every((o) => s.opponentBoard[o]) ? planTribute(s, d) : null;
-          if (early && early.materials.length >= 2) return tribute(early);
+          const full = OPP_SLOT_IDS.every((o) => s.opponentBoard[o]);
+          const early = can('A') ? planTribute(s, d) : null;
+          if (early && full && early.materials.length >= 2) return tribute(early);
+          // Overpower (Gladiator): Set it before casting Ability cards so each one buffs it.
+          if (early && RULE.overpower(s.opponentCards[early.cardId]) && s.opponentHand.some((id) => s.opponentCards[id]?.type === 'B'))
+            return tribute(early);
         }
         if (!easy && castOppSpell('main', done)) return 'B';
 

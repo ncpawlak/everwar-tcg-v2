@@ -4,7 +4,7 @@ import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
 import { equipAllowedOn } from '../abilities/cardRules';
 import { cardValue, equipValue, heroValue } from './values';
-import { auraLoss, auraSynergy, materialPayoff, setupBonus } from './chainAI';
+import { auraLoss, auraSynergy, equipSynergy, materialPayoff, onSetValue, setupBonus } from './chainAI';
 
 export { cardValue, equipValue, heroValue };
 
@@ -62,7 +62,7 @@ export function planTribute(s: GameState, difficulty: Difficulty): TributePlan |
       const cost =
         picked.reduce((acc, p) => acc + heroValue(p.card) - materialPayoff(s, 'opponent', p.card.id, card, kind), 0) +
         auraLoss(s, 'opponent', ids);
-      const gain = heroValue(card) + auraSynergy(s, 'opponent', card, ids);
+      const gain = heroValue(card) + auraSynergy(s, 'opponent', card, ids) + onSetValue(s, 'opponent', card, kind);
       if (!best || cost - gain < best.cost - best.gain) best = { slots: picked.map((p) => p.slot), kind, cost, gain };
     }
     if (!best) continue;
@@ -89,7 +89,7 @@ export function pickFreeHero(s: GameState, difficulty: Difficulty): CardId | nul
   if (difficulty === 'easy') return free[0];
   const score = (id: CardId) => {
     const c = s.opponentCards[id];
-    return heroValue(c) + auraSynergy(s, 'opponent', c) + setupBonus(s, 'opponent', c);
+    return heroValue(c) + auraSynergy(s, 'opponent', c) + setupBonus(s, 'opponent', c) + onSetValue(s, 'opponent', c, 'normal');
   };
   return free.reduce((a, b) => (score(b) > score(a) ? b : a));
 }
@@ -113,22 +113,24 @@ export function planEquip(s: GameState, difficulty: Difficulty): EquipPlan | nul
   if (hand.length === 0) return null;
   const toSlot = (o: OppSlotId) => `OC${o[1]}` as OppCSlotId;
   if (difficulty === 'easy') return { cardId: hand[0], slot: toSlot(slotsFor(hand[0])[0]) };
-  const best = [...hand].sort((a, b) => equipValue(s.opponentCards[b]) - equipValue(s.opponentCards[a]));
+  // Where each card fits best: synergy (Suppressive → Siege Gunner, a Weapon
+  // for a Hero that can't attack unarmed…), then the strongest Hero.
+  const fit = (id: CardId, o: OppSlotId) => equipSynergy(s, 'opponent', s.opponentCards[id], heroOf(o)) + 0.01 * heroValue(heroOf(o));
+  const bestSlot = (id: CardId, pool: OppSlotId[]) => pool.reduce((a, b) => (fit(id, b) > fit(id, a) ? b : a));
+  const score = (id: CardId) => equipValue(s.opponentCards[id]) + fit(id, bestSlot(id, slotsFor(id)));
+  const best = [...hand].sort((a, b) => score(b) - score(a));
   if (difficulty === 'hard') {
     const weapon = best.find((id) => s.opponentCards[id]?.subType === 'Weapon');
     const fresh = weapon ? slotsFor(weapon).filter((o) => s.heroSetTurn?.[s.opponentBoard[o]!] === s.turn) : [];
-    if (weapon && fresh.length) {
-      const target = fresh.reduce((a, b) => (heroValue(heroOf(b)) > heroValue(heroOf(a)) ? b : a));
-      return { cardId: weapon, slot: toSlot(target) };
-    }
+    if (weapon && fresh.length) return { cardId: weapon, slot: toSlot(bestSlot(weapon, fresh)) };
   }
-  const target = slotsFor(best[0]).reduce((a, b) => (heroValue(heroOf(b)) > heroValue(heroOf(a)) ? b : a));
-  return { cardId: best[0], slot: toSlot(target) };
+  return { cardId: best[0], slot: toSlot(bestSlot(best[0], slotsFor(best[0]))) };
 }
 
 export interface AttackInputs {
-  /** CPU attackers with their effective DMG. */
-  attackers: { slot: OppSlotId; dmg: number }[];
+  /** CPU attackers with their effective DMG; damageBonus rewards a hit that
+   *  inflicts HP damage (a Zero Guide counter one hit from its payoff). */
+  attackers: { slot: OppSlotId; dmg: number; damageBonus?: number }[];
   /** Targetable player Heroes with live HP, Armor Bars and level. */
   targets: { slot: SlotId; hp: number; bars: number; level: number }[];
   forced: SlotId | null;
@@ -174,8 +176,9 @@ export function planAttacks(inp: AttackInputs): Partial<Record<OppSlotId, SlotId
         inp.difficulty === 'hard'
           ? (kills ? 1000 + t.level * 100 : 0) - (t.bars > 0 ? 50 : 0) - t.hp + t.level * 5
           : (kills ? 1000 : 0) - t.hp - (t.bars > 0 ? 50 : 0);
-      if (score > bestScore) {
-        bestScore = score;
+      const withBonus = score + (t.bars === 0 ? (a.damageBonus ?? 0) : 0);
+      if (withBonus > bestScore) {
+        bestScore = withBonus;
         pick = t;
       }
     }

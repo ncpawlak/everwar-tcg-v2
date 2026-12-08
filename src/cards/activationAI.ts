@@ -8,7 +8,7 @@ import type { CardId, Difficulty, GameState, OppSlotId, SlotId } from '../state/
 import type { AbilityIR } from '../abilities/abilityIR';
 import { parseAbilities } from '../abilities/parseAbility';
 import { cardValue, heroValue } from '../ai/opponentAI';
-import { byFodder, costMove, sendCost, sendPayoff } from '../ai/chainAI';
+import { byFodder, costMove, recoverPayoff, sendCost, sendPayoff } from '../ai/chainAI';
 import { effectiveStats, heroBars, heroCanAttack, opponentEffectiveStats } from '../state/combatStats';
 import { activationUsable, costOptions, costPick, maxTargets, targetOptions } from './activationEngine';
 import { cardsOf, heroesOf, otherSide, pileOf, slotOfHero, type Side } from './sideView';
@@ -99,9 +99,14 @@ function planOne(s: GameState, side: Side, sourceId: CardId, ir: AbilityIR, d: D
       return chains && any ? plan([any]) : null;
     }
     case 'recoverFromGraveyard': {
-      const best = targets.filter((id) => !costIds.includes(id)).sort((a, b) => cardValue(cards[b]) - cardValue(cards[a]))[0];
+      // Recovering into Replen can feed a ready Replen → GY outlet (Byrd → Masked Nurse loop).
+      const to = e.to === 'hand' ? 'hand' : 'replen';
+      const payoff = (id: CardId) => recoverPayoff(s, side, id, to);
+      const worth = (id: CardId) => cardValue(cards[id]) + payoff(id);
+      const best = targets.filter((id) => !costIds.includes(id)).sort((a, b) => worth(b) - worth(a))[0];
       const paid = costIds.reduce((n, id) => n + costOf(id), 0);
-      return best && handOk && cardValue(cards[best]) > paid + 20 ? plan([best]) : null;
+      if (!best || !(handOk || payoff(best) > 0) || worth(best) <= paid + 20) return null;
+      return { ...plan([best]), chains: chains || payoff(best) > 0 };
     }
     case 'enemyStatDebuff': {
       const foe = cardsOf(s, otherSide(side));
