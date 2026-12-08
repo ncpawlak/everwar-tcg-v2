@@ -15,6 +15,7 @@ import { OpponentHand } from './OpponentHand';
 import { TargetingArrows } from './TargetingArrows';
 import { OpeningDeal } from './OpeningDeal';
 import { AttackReadyFrames } from './AttackReadyFrames';
+import { AttackerChips } from './AttackerChips';
 import { FieldTurnHighlight } from './FieldTurnHighlight';
 import { ThreeBridge } from './ThreeBridge';
 import { DeckCounts } from './DeckCounts';
@@ -61,6 +62,7 @@ export function GameScene() {
       <BoardView />
       <FieldTurnHighlight />
       <AttackReadyFrames />
+      <AttackerChips />
       <SlotView />
       <OpponentField />
       <OpponentHand />

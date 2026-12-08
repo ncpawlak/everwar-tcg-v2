@@ -3,11 +3,9 @@ import { useColdGameState } from '../state/useGameStore';
 import {
   OPP_SLOT_IDS,
   OPP_SLOT_POSITIONS,
-  BOARD_CARD_WIDTH,
-  BOARD_CARD_HEIGHT,
 } from '../board/boardConfig';
-import { Edges } from '@react-three/drei';
 import { MotionCard } from '../animation/MotionCard';
+import { TargetMarkers } from './TargetMarkers';
 import { selectOpponentCardVisual } from '../animation/poseSelectors';
 import { CardView } from '../cards/CardView';
 import { opponentFxKey } from '../fx/cardMotion';
@@ -45,8 +43,7 @@ function oppOverlayPos(oppSlot: OppSlotId, yOff: number, zOff: number): Vec3 {
 
 export function OpponentBoard() {
   const state = useColdGameState();
-  const { opponentBoard, opponentCards, targeting } = state;
-  const selectable = targeting !== null;
+  const { opponentBoard, opponentCards } = state;
 
   // Opponent Heroes projecting an active passive aura glow, same as the player.
   const oppAuraIds = projectingAuraCardIds(opponentField(state));
@@ -86,16 +83,8 @@ export function OpponentBoard() {
         if (!id) return null;
         const card = opponentCards[id];
         if (!card) return null;
-        const [x, y, z] = OPP_SLOT_POSITIONS[slot as OppSlotId];
         return (
           <group key={slot}>
-            {selectable && (
-              <mesh position={[x, y + 0.004, z]} rotation={[-Math.PI / 2, 0, 0]}>
-                <planeGeometry args={[BOARD_CARD_WIDTH * 1.16, BOARD_CARD_HEIGHT * 1.16]} />
-                <meshStandardMaterial color="#5a4a12" transparent opacity={0.5} />
-                <Edges scale={1} threshold={15} color="#ffcf3f" />
-              </mesh>
-            )}
             <HpOverlay
               stats={opponentEffectiveStats(state, slot as OppSlotId)}
               position={oppOverlayPos(slot as OppSlotId, HP_Y_OFFSET, HP_Z_OFFSET)}
@@ -111,6 +100,7 @@ export function OpponentBoard() {
           </group>
         );
       })}
+      <TargetMarkers />
     </>
   );
 }
