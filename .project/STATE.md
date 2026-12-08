@@ -11,9 +11,9 @@
 | Field | Value |
 |-------|-------|
 | **Current phase / gate** | Everwar TCG · **Phase 8 "Fractured Front"** — card set, ability engine, two constructed decks, CPU AI and animation polish are on `main` (last released version **0.10.3**; animation polish + extra catalog abilities sit under `[Unreleased]` in `CHANGELOG.md`). A full playable match against the CPU works end to end |
-| **Active branch** | `main` at `5d7e681` (merge of PR #8, animation polish). Work happens on per-feature branches merged by PR |
-| **In-flight** | Separate sessions are planning a **dice-swing change**, a **comeback / scoring change**, and adding a **CPU speed-up button**. None of these has shipped; the rules in `spec.md` describe the current code |
-| **Last milestone** | Animation polish (PR #8): Graphics Standard/High and Motion Full/Reduced toggles, summon god-rays, landing impacts, combat lunge/recoil and impact FX, destruction burst, battle targeting UX, hand playable rim and hover tilt, YOUR TURN / ENEMY TURN sweep |
+| **Active branch** | `main` at `5455c6d` (merge of PR #9, CPU speed-up). Work happens on per-feature branches merged by PR |
+| **In-flight** | Separate sessions are planning a **dice-swing change** and a **comeback / scoring change**. Neither has shipped; the rules in `spec.md` describe the current code |
+| **Last milestone** | CPU speed-up (PR #9), after the animation polish (PR #8): Graphics Standard/High and Motion Full/Reduced toggles, summon god-rays, landing impacts, combat lunge/recoil and impact FX, destruction burst, battle targeting UX, hand playable rim and hover tilt, YOUR TURN / ENEMY TURN sweep |
 | **Blocked on** | Nothing |
 | **Next up** | Pick the next direction from the open plans above, or from the known gaps below |
 | **Last updated** | 2026-12-08 — Orchestrator |
@@ -29,6 +29,7 @@
   - Battle-phase Ability cards, and the rule that Equipment needs a linked Hero.
 - **[Unreleased]:**
   - **Graphics: Standard/High** toggle (High adds bloom); **Motion: Full/Reduced** toggle.
+  - **CPU speed-up** (PR #9): a ▶▶ **CPU 1×/2×/3×** pill next to Graphics and Motion, saved to localStorage. It only speeds up the timers on the CPU's turn (phase steps, plays, dice, End pause, and the CPU's phase banners). The CPU makes the same moves at any speed.
   - Summon god-rays, landing impact, combat lunge/recoil and impact FX, a destruction burst, and punchier damage numbers.
   - Battle targeting UX: reticles, attack arcs, attacker chips and a ready HUD.
   - A flashing gold rim on cards you can play now, plus hover tilt and glare.
