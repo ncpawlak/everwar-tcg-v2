@@ -1,6 +1,8 @@
 import type { CSSProperties } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { PHASE_ORDER, PHASE_LABEL } from '../state/types';
+import { battleReadiness } from '../state/targetLegality';
+import { FLASH_CSS_KEY_PEAK, FLASH_PERIOD_MS, flashCssDelay } from '../fx/flash';
 
 /**
  * Phase 4 turn HUD (DOM overlay). Sits under the hand at the bottom of the
@@ -16,6 +18,15 @@ export function TurnHud() {
   const phaseAnnounce = useGameStore((s) => s.phaseAnnounce);
   const activePlayer = useGameStore((s) => s.activePlayer);
   const advancePhase = useGameStore((s) => s.advancePhase);
+  // Battle readiness: "declared / able" for your Heroes this Battle phase.
+  const readinessKey = useGameStore((s) => {
+    if (s.activePlayer !== 'player' || s.phase !== 'battle') return '';
+    const r = battleReadiness(s);
+    return `${r.declared}/${r.total}`;
+  });
+  const [declared, total] = readinessKey ? readinessKey.split('/').map(Number) : [0, 0];
+  // Every Hero that can attack is locked in: ending Battle is the next action.
+  const allSet = total > 0 && declared === total;
 
   // Hide until the first turn has actually begun (opening deal still running).
   if (phaseAnnounce === 0) return null;
@@ -48,13 +59,34 @@ export function TurnHud() {
           );
         })}
       </div>
+      {readinessKey && total > 0 && (
+        <div style={READY_STYLE} title="Heroes with an attack declared / Heroes able to attack">
+          <span style={{ color: allSet ? '#ffcf3f' : '#ffffff', fontWeight: 800 }}>
+            {declared}/{total}
+          </span>
+          <span style={{ color: 'rgba(201,162,75,0.85)', fontSize: 11, letterSpacing: 1 }}>ATTACKS SET</span>
+        </div>
+      )}
+      <style>{HUD_KEYFRAMES}</style>
       <button
         type="button"
         onClick={() => advancePhase()}
         disabled={autoAdvance}
-        style={{ ...NEXT_BUTTON_STYLE, ...(autoAdvance ? NEXT_DISABLED_STYLE : null) }}
+        style={{
+          ...NEXT_BUTTON_STYLE,
+          ...(autoAdvance ? NEXT_DISABLED_STYLE : null),
+          ...(allSet
+            ? { animation: `ew-hud-pulse ${FLASH_PERIOD_MS}ms ease-out infinite`, animationDelay: flashCssDelay() }
+            : null),
+        }}
       >
-        {opponentTurn ? 'Opponent…' : phase === 'end' ? 'Ending…' : 'Next Phase ▸'}
+        {opponentTurn
+          ? 'Opponent…'
+          : phase === 'end'
+            ? 'Ending…'
+            : phase === 'battle'
+              ? 'End Battle ▸'
+              : 'Next Phase ▸'}
       </button>
     </div>
   );
@@ -119,6 +151,20 @@ const ARROW_STYLE: CSSProperties = {
   color: 'rgba(180, 186, 196, 0.35)',
   margin: '0 6px',
 };
+
+const READY_STYLE: CSSProperties = {
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: 6,
+  padding: '7px 14px',
+  borderRadius: 999,
+  background: 'rgba(10, 13, 18, 0.72)',
+  border: '1px solid rgba(201, 162, 75, 0.4)',
+  boxShadow: '0 2px 10px rgba(0,0,0,0.45)',
+  fontSize: 15,
+};
+
+const HUD_KEYFRAMES = `@keyframes ew-hud-pulse { 0%,100% { box-shadow: 0 2px 8px rgba(0,0,0,0.5), 0 0 0 0 rgba(255,207,63,0); } ${FLASH_CSS_KEY_PEAK} { box-shadow: 0 2px 8px rgba(0,0,0,0.5), 0 0 22px 6px rgba(255,207,63,0.85); } }`;
 
 const NEXT_BUTTON_STYLE: CSSProperties = {
   pointerEvents: 'auto',

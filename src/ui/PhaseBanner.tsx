@@ -1,11 +1,17 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { PHASE_LABEL } from '../state/types';
+import { useFxSettings } from '../fx/fxSettings';
 
 /**
  * Phase 4 phase-transition banner (DOM overlay). Whenever the phase changes
  * (tracked by `phaseAnnounce`), the phase name slides in from the right, holds
  * briefly over the battlefield, then slides out to the left. Purely cosmetic.
+ *
+ * When the announce also flips the active player it plays the bigger turn
+ * sweep instead: a light streak crosses the screen and "YOUR TURN" (gold) or
+ * "ENEMY TURN" (crimson) lands with the turn number. Same duration, so store
+ * timings that wait on the banner are unchanged. Reduced motion fades instead.
  *
  * The banner element is keyed by `phaseAnnounce` so React remounts it on every
  * phase entry, restarting the CSS animation, then it unmounts once done.
@@ -13,24 +19,52 @@ import { PHASE_LABEL } from '../state/types';
 
 const ANIM_MS = 1700;
 
+type Shown = { key: number; turnChange: boolean };
+
 export function PhaseBanner() {
   const phase = useGameStore((s) => s.phase);
   const phaseAnnounce = useGameStore((s) => s.phaseAnnounce);
-  const [shownKey, setShownKey] = useState(0);
+  const activePlayer = useGameStore((s) => s.activePlayer);
+  const turn = useGameStore((s) => s.turn);
+  const reduced = useFxSettings((s) => s.reducedMotion);
+  const [shown, setShown] = useState<Shown | null>(null);
+  const lastSide = useRef<string | null>(null);
 
   useEffect(() => {
     if (phaseAnnounce === 0) return;
-    setShownKey(phaseAnnounce);
-    const t = window.setTimeout(() => setShownKey(0), ANIM_MS);
+    const turnChange = lastSide.current !== activePlayer;
+    lastSide.current = activePlayer;
+    setShown({ key: phaseAnnounce, turnChange });
+    const t = window.setTimeout(() => setShown(null), ANIM_MS);
     return () => window.clearTimeout(t);
+    // activePlayer is read at announce time only.
   }, [phaseAnnounce]);
 
-  if (shownKey === 0) return null;
+  if (!shown) return null;
+
+  if (shown.turnChange) {
+    const mine = activePlayer === 'player';
+    const accent = mine ? '201, 162, 75' : '214, 64, 52';
+    return (
+      <div data-ui-overlay style={WRAP_STYLE}>
+        <style>{KEYFRAMES}</style>
+        <div key={shown.key} style={{ ...SWEEP_WRAP, animation: anim(reduced ? 'fade' : 'turn') }}>
+          {!reduced && <div style={{ ...STREAK_STYLE, background: streak(accent) }} />}
+          <div style={{ ...SWEEP_BAND, borderColor: `rgba(${accent}, 0.7)`, boxShadow: `0 0 28px rgba(${accent}, 0.25)` }}>
+            <span style={{ ...TURN_LABEL, textShadow: `0 0 22px rgba(${accent}, 0.85)` }}>
+              {mine ? 'Your Turn' : 'Enemy Turn'}
+            </span>
+            <span style={{ ...SUB_STYLE, color: `rgb(${accent})` }}>Turn {turn}</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div data-ui-overlay style={WRAP_STYLE}>
       <style>{KEYFRAMES}</style>
-      <div key={shownKey} style={BANNER_STYLE}>
+      <div key={shown.key} style={{ ...BANNER_STYLE, animation: anim(reduced ? 'fade' : 'slide') }}>
         <span style={LABEL_STYLE}>{PHASE_LABEL[phase]}</span>
         <span style={SUB_STYLE}>Phase</span>
       </div>
@@ -38,12 +72,36 @@ export function PhaseBanner() {
   );
 }
 
+const anim = (name: 'slide' | 'turn' | 'fade') =>
+  `everwar-banner-${name} ${ANIM_MS}ms cubic-bezier(0.22, 1, 0.36, 1) both`;
+
+const streak = (rgb: string) =>
+  `linear-gradient(100deg, rgba(${rgb},0) 0%, rgba(${rgb},0.35) 40%, rgba(255,255,255,0.9) 50%, rgba(${rgb},0.35) 60%, rgba(${rgb},0) 100%)`;
+
 const KEYFRAMES = `
-@keyframes everwar-phase-banner {
+@keyframes everwar-banner-slide {
   0%   { transform: translateX(70vw); opacity: 0; }
   18%  { transform: translateX(0);    opacity: 1; }
   70%  { transform: translateX(0);    opacity: 1; }
   100% { transform: translateX(-70vw); opacity: 0; }
+}
+@keyframes everwar-banner-turn {
+  0%   { transform: scale(1.35); opacity: 0; letter-spacing: 0; }
+  16%  { transform: scale(1);    opacity: 1; }
+  74%  { transform: scale(1);    opacity: 1; }
+  100% { transform: scale(0.96); opacity: 0; }
+}
+@keyframes everwar-banner-fade {
+  0%   { opacity: 0; }
+  15%  { opacity: 1; }
+  75%  { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes everwar-banner-streak {
+  0%   { transform: translateX(-120%) skewX(-18deg); opacity: 0; }
+  10%  { opacity: 1; }
+  45%  { transform: translateX(120%) skewX(-18deg); opacity: 1; }
+  46%, 100% { transform: translateX(120%) skewX(-18deg); opacity: 0; }
 }`;
 
 const WRAP_STYLE: CSSProperties = {
@@ -67,8 +125,48 @@ const BANNER_STYLE: CSSProperties = {
     'linear-gradient(90deg, rgba(13,16,21,0) 0%, rgba(13,16,21,0.82) 18%, rgba(13,16,21,0.82) 82%, rgba(13,16,21,0) 100%)',
   borderTop: '1px solid rgba(201, 162, 75, 0.55)',
   borderBottom: '1px solid rgba(201, 162, 75, 0.55)',
-  animation: `everwar-phase-banner ${ANIM_MS}ms cubic-bezier(0.22, 1, 0.36, 1) both`,
   whiteSpace: 'nowrap',
+};
+
+const SWEEP_WRAP: CSSProperties = {
+  position: 'relative',
+  width: '100%',
+  display: 'flex',
+  justifyContent: 'center',
+};
+
+const STREAK_STYLE: CSSProperties = {
+  position: 'absolute',
+  top: -40,
+  bottom: -40,
+  left: 0,
+  width: '45%',
+  animation: `everwar-banner-streak ${ANIM_MS}ms cubic-bezier(0.45, 0, 0.2, 1) both`,
+  mixBlendMode: 'screen',
+  pointerEvents: 'none',
+};
+
+const SWEEP_BAND: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'center',
+  gap: 2,
+  width: '100%',
+  padding: '14px 0 12px',
+  background:
+    'linear-gradient(90deg, rgba(13,16,21,0) 0%, rgba(13,16,21,0.88) 22%, rgba(13,16,21,0.88) 78%, rgba(13,16,21,0) 100%)',
+  borderTop: '1px solid',
+  borderBottom: '1px solid',
+  whiteSpace: 'nowrap',
+};
+
+const TURN_LABEL: CSSProperties = {
+  color: '#ffffff',
+  fontSize: 58,
+  fontWeight: 900,
+  letterSpacing: 8,
+  textTransform: 'uppercase',
+  lineHeight: 1,
 };
 
 const LABEL_STYLE: CSSProperties = {

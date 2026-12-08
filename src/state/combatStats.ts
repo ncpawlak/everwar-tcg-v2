@@ -18,8 +18,18 @@ export const STAT_KEYS: readonly StatKey[] = ['hp', 'dmg', 'acc'];
  * (Shock Deployment). Heroes with no recorded Set turn are always ready.
  */
 export function heroCanAttack(state: GameState, side: 'player' | 'opponent', slot: SlotId | OppSlotId): boolean {
+  return attackBlockReason(state, side, slot) === null;
+}
+
+/** Why the Hero in `slot` can't attack right now (short chip label), or null
+ *  when it can. */
+export function attackBlockReason(
+  state: GameState,
+  side: 'player' | 'opponent',
+  slot: SlotId | OppSlotId,
+): string | null {
   const id = side === 'player' ? state.board[slot as SlotId] : state.opponentBoard[slot as OppSlotId];
-  if (!id) return false;
+  if (!id) return 'No Hero';
   const card = side === 'player' ? state.cardsById[id] : state.opponentCards[id];
   const cId =
     side === 'player'
@@ -27,12 +37,12 @@ export function heroCanAttack(state: GameState, side: 'player' | 'opponent', slo
       : state.opponentCBoard[`OC${slot[slot.length - 1]}` as OppCSlotId];
   const equip = cId ? (side === 'player' ? state.cardsById[cId] : state.opponentCards[cId]) : undefined;
   const armed = equip?.subType === 'Weapon';
-  if (RULE.weaponRequired(card) && !armed) return false;
-  if (state.attackLockTurn?.[id] === state.turn) return false;
-  if ((state.attacksMade?.[id] ?? 0) >= maxAttacks(state, side, slot)) return false;
-  if (state.heroSetTurn?.[id] !== state.turn) return true;
-  if (state.setTurnAttack?.[id]) return true;
-  return armed;
+  if (RULE.weaponRequired(card) && !armed) return 'Needs a Weapon';
+  if (state.attackLockTurn?.[id] === state.turn) return "Can't attack";
+  if ((state.attacksMade?.[id] ?? 0) >= maxAttacks(state, side, slot)) return 'Attacked';
+  if (state.heroSetTurn?.[id] !== state.turn) return null;
+  if (state.setTurnAttack?.[id]) return null;
+  return armed ? null : 'Set this turn';
 }
 
 /** The C slot linked to an A slot in the same column (A3 -> C3). */

@@ -21,10 +21,21 @@
 ## [Unreleased]
 
 #### Added
+- Animation polish (`src/fx/`): optional HDR bloom post-processing, ACES tone mapping, CSS vignette, trauma-based camera shake, GPU particle bursts, and a shared UI flash clock.
+  - Performance: a **Graphics: Standard/High** toggle (top-left, saved locally). Standard (default) renders directly for full frame rate; High adds half-resolution bloom with light MSAA (`?nofx` forces it off). Particle pools skip GPU uploads while empty and no longer allocate per particle each frame; canvas DPR is capped at 1.5.
+  - UI rule: **flashing = the player can act here**, **solid = a state is on**. Drag/summon target slots, attack-ready Heroes and the amber pile flash in sync; turn frame, declared attacks and Armor glow are solid.
+  - Summon reveal: the flat gold ripple is replaced by turning god-rays, a backlight glow and rising motes (crimson for opponent reveals).
+  - Landing: a summoned card hits its slot with dust, sparks, a mat shockwave and a camera jolt scaled by Hero level.
+  - Combat: attackers wind up and lunge at their target; on the strike the target recoils with a hit flash, impact sparks and a ring burst, and the camera jolts by damage (crits hit harder and show a gold "CRITICAL" number). Damage numbers punch in oversized and drift up.
+  - Destruction: the X-slash now glows and is followed by embers, smoke and a heavy crimson shockwave.
+  - Battle UX: while aiming, legal enemy Heroes show flashing gold reticles (solid when hovered) and illegal ones dim with a reason ("CAN'T TARGET", "MUST HIT OTHER", "NEEDS WEAPON"). Attack lines are glowing arcs that draw in, snap to the hovered target (red over illegal ones) and show "×N" when attacks stack. Opponent attacks draw in crimson one by one. Your Heroes show READY / AIMING / LOCKED or why they can't attack, and the HUD counts "ATTACKS SET" with an "End Battle" button that flashes once every able Hero has declared.
+  - Hand: during your Main/Battle phase, cards you can play right now get a flashing gold rim and the rest dim. The hovered card tilts toward the cursor with a moving glare.
+  - Turn change: a full-width "YOUR TURN" (gold) / "ENEMY TURN" (crimson) sweep with a light streak replaces the plain Draw-phase banner.
+  - **Motion: Full/Reduced** toggle (next to Graphics, saved locally; defaults to the OS reduced-motion setting). Reduced turns off camera shake, shockwaves, hand tilt and banner slides (banners fade instead).
 - Abilities for catalog cards outside the two decklists now work for player and CPU:
   - Battle Ability Cards: 10x Scope, Wind Adjustments, Armor Piercing Rounds (ignores Armor Bars/Value).
   - Equipment: Thermal Recon Drone (+10 ACC per enemy Hero), High-Ground Deployment (Recon-only; unarmed attackers can't target), Deployable Cover (auto −40 incoming), Mobile Ammo Carrier (auto extra attack after a damaging hit).
-  - Continuous cards: Target Designation, Reinforcement Chopper, Battlefield Scavenge (auto-resolve at End; "Only 1" limit enforced).
+  - Continuous cards: Target Designation, Reinforcement Chopper (auto-resolve at End), Battlefield Scavenge (player taps ACTIVATE on the card once per turn — it flashes when usable; the CPU uses it at End); "Only 1" limit enforced.
   - Hero abilities: Holo-Target (turn-long ACC mark), Unconfirmed Kill (auto re-Set on first discard), Forward Intel (sequential deck-top reorder modal).
 - Parse-coverage ratchet lowered to 20 unimplemented lines.
 

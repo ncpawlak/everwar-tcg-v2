@@ -59,23 +59,51 @@ const bump = (d: Draft, id: CardId): number => {
 };
 
 /**
- * End-of-turn upkeep for `side`'s Continuous cards (run before the Replen pile
- * shuffles back): Battlefield Scavenge pulls the top Replen card into Hand,
- * Reinforcement Chopper gains a counter and pays out at its threshold.
+ * Battlefield Scavenge activation ("Once per turn, you can…"): `side` may pull
+ * the top Replen card into Hand when the card is face-up, the Replen pile has a
+ * card and it hasn't been used this turn.
  */
-export function continuousEndOfTurn(s: GameState, side: Side): { patch: Partial<GameState>; notices: string[] } {
+export function scavengeActivatable(s: GameState, side: Side, id: CardId): boolean {
+  const b = bRowOf(s, side).find((x) => x.id === id);
+  return !!b && CONT.scavenge(b.card) && pileOf(s, side, 'replen').length > 0 && !taggedThisTurn(s, `scav:${id}`);
+}
+
+function scavengeInto(d: Draft, s: GameState, side: Side, b: { slot: string; id: CardId; card: Card }): string {
+  const replen = pileOf(d.s, side, 'replen');
+  const top = replen[replen.length - 1];
+  d.move(side, 'replen', 'hand', [top]);
+  d.set(tagPatch(d.s, `scav:${b.id}`));
+  const broke = bump(d, b.id) >= 2;
+  if (broke) destroyB(d, side, b.slot, b.id);
+  return `${b.card.name}: ${cardsOf(s, side)[top]?.name ?? 'a card'} added to Hand${broke ? ' — destroyed at 2 counters' : ''}`;
+}
+
+/** Resolve a Battlefield Scavenge activation; null when it can't be used now. */
+export function activateScavenge(s: GameState, side: Side, id: CardId): { patch: Partial<GameState>; notice: string } | null {
+  if (!scavengeActivatable(s, side, id)) return null;
+  const b = bRowOf(s, side).find((x) => x.id === id)!;
+  const d = new Draft(s);
+  const notice = scavengeInto(d, s, side, b);
+  return { patch: d.patch, notice };
+}
+
+/**
+ * End-of-turn upkeep for `side`'s Continuous cards (run before the Replen pile
+ * shuffles back): Reinforcement Chopper gains a counter and pays out at its
+ * threshold. Battlefield Scavenge is optional, so the player activates it by
+ * hand; the CPU (`autoScavenge`) uses it here if it hasn't yet this turn.
+ */
+export function continuousEndOfTurn(
+  s: GameState,
+  side: Side,
+  autoScavenge = side === 'opponent',
+): { patch: Partial<GameState>; notices: string[] } {
   const d = new Draft(s);
   const notices: string[] = [];
   for (const b of bRowOf(s, side)) {
     if (CONT.scavenge(b.card)) {
-      const key = `scav:${b.id}`;
-      const replen = pileOf(d.s, side, 'replen');
-      if (!replen.length || taggedThisTurn(d.s, key)) continue;
-      const top = replen[replen.length - 1];
-      d.move(side, 'replen', 'hand', [top]);
-      d.set(tagPatch(d.s, key));
-      notices.push(`${b.card.name}: ${cardsOf(s, side)[top]?.name ?? 'a card'} added to Hand`);
-      if (bump(d, b.id) >= 2) destroyB(d, side, b.slot, b.id);
+      if (!autoScavenge || !scavengeActivatable(d.s, side, b.id)) continue;
+      notices.push(scavengeInto(d, s, side, b));
     } else if (CONT.chopper(b.card)) {
       const key = `chopper:${b.id}`;
       if (taggedThisTurn(d.s, key)) continue;

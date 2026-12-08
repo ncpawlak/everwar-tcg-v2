@@ -5,10 +5,11 @@
  * and on-card glow agree exactly with what the CPU is allowed to do.
  */
 
-import type { Card, GameState } from '../state/types';
+import type { Card, CardId, GameState } from '../state/types';
 import type { AbilityIR } from './abilityIR';
 import { parseAbilities } from './parseAbility';
 import { abilityUsed, activationUsable } from '../cards/activationEngine';
+import { scavengeActivatable } from '../cards/continuousCards';
 
 /** One ability line as the UI should present it. */
 export interface ActivatedAbilityView {
@@ -44,4 +45,14 @@ export function activatedAbilityViews(s: GameState, card: Card): ActivatedAbilit
  *  (drives the on-card "activatable" glow). */
 export function hasAvailableActivated(s: GameState, card: Card): boolean {
   return activatedAbilityViews(s, card).some((v) => v.activatable);
+}
+
+/** Player's own turn (before End), nothing mid-resolution. */
+const playerWindow = (s: GameState) =>
+  s.activePlayer === 'player' && ['main', 'battle', 'resolution'].includes(s.phase) && !s.abilityTargeting;
+
+/** Can the player activate this face-up Continuous Ability Card right now
+ *  (e.g. Battlefield Scavenge)? Drives its ACTIVATE button and flash. */
+export function continuousActivatableNow(s: GameState, cardId: CardId): boolean {
+  return playerWindow(s) && scavengeActivatable(s, 'player', cardId);
 }

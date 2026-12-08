@@ -1,8 +1,8 @@
-import { useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
-import type { MeshBasicMaterial } from 'three';
+import { useMemo } from 'react';
 import { Edges } from '@react-three/drei';
 import { SlotPad } from './SlotPad';
+import { makeFrameGeometry } from './FieldTurnHighlight';
+import { useFlashMaterial } from '../fx/glowMaterials';
 import {
   BOARD_CARD_HEIGHT,
   BOARD_CARD_WIDTH,
@@ -26,6 +26,9 @@ import { playerAbilityCardBlocked, playerCanPlayNow } from '../abilities/cardRul
  * linked column (both the A and C zone) highlights, since either can be dropped
  * on; for B cards only the placeable slot itself. Highlighting is state/layout
  * driven — no animation decisions here.
+ *
+ * Animation polish UI rule: slots you can drop on / pick (drag + summon pick)
+ * also get a flashing rim; a declared/aiming attack column stays solid.
  */
 export function SlotView() {
   const board = useGameStore((s) => s.board);
@@ -57,6 +60,12 @@ export function SlotView() {
   const graveActivatable = canActivatePile && pileHasActivatable(graveyard, 'graveyard', cardsById);
   const replenActivatable = canActivatePile && pileHasActivatable(replen, 'replen', cardsById);
 
+  const rimGeom = useMemo(
+    () => makeFrameGeometry(BOARD_CARD_WIDTH * 1.22, BOARD_CARD_HEIGHT * 1.22, 0.08, 0.035),
+    [],
+  );
+  const rimMat = useFlashMaterial('#ffd868', { min: 0.15, max: 1, intensity: 2 });
+
   return (
     <group>
       {SLOT_IDS.map((slotId) => {
@@ -80,9 +89,13 @@ export function SlotView() {
         const summonHighlight =
           pendingSummon !== null && slotType(slotId) === 'A' && board[slotId] === null;
         const highlight = dragHighlight || attackHighlight || summonHighlight;
+        const actionable = dragHighlight || summonHighlight;
         return (
           <group key={slotId} position={[x, y - 0.009, z]}>
             <SlotPad label={slotTypeLabel(slotId)} variant={highlight ? 'highlight' : 'player'} />
+            {actionable && (
+              <mesh geometry={rimGeom} material={rimMat} position={[0, 0.003, 0]} rotation={[-Math.PI / 2, 0, 0]} />
+            )}
           </group>
         );
       })}
@@ -102,26 +115,18 @@ export function SlotView() {
 }
 
 /**
- * Pulsing amber halo + outline drawn under a pile placeholder when that pile
- * holds a card with an in-pile activated ability. The larger amber plane sits
- * just below the (translucent) placeholder plane so only its rim shows as a
- * glowing border; its opacity breathes via useFrame. Reuses the `#ffb020`
- * amber that marks activatable abilities elsewhere.
+ * Flashing amber halo + outline drawn under a pile placeholder when that pile
+ * holds a card with an in-pile activated ability (interaction available, so it
+ * flashes on the shared clock). The larger amber plane sits just below the
+ * (translucent) placeholder plane so only its rim shows as a glowing border.
+ * Reuses the `#ffb020` amber that marks activatable abilities elsewhere.
  */
 function AmberPileFrame() {
-  const matRef = useRef<MeshBasicMaterial>(null);
-  const t = useRef(0);
-  useFrame((_, dt) => {
-    t.current += dt;
-    if (matRef.current) {
-      matRef.current.opacity = 0.28 + 0.22 * (0.5 + 0.5 * Math.sin(t.current * 4));
-    }
-  });
+  const haloMat = useFlashMaterial('#ffb020', { min: 0.12, max: 0.55, intensity: 1.4 });
   return (
     <group>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.002, 0]}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.002, 0]} material={haloMat}>
         <planeGeometry args={[BOARD_CARD_WIDTH * 1.34, BOARD_CARD_HEIGHT * 1.34]} />
-        <meshBasicMaterial ref={matRef} color="#ffb020" transparent opacity={0.4} depthWrite={false} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.001, 0]}>
         <planeGeometry args={[BOARD_CARD_WIDTH * 1.2, BOARD_CARD_HEIGHT * 1.2]} />

@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { GameScene } from '../render/GameScene';
 import { PointerControls } from '../input/PointerControls';
@@ -16,6 +17,14 @@ import { NoticeToast } from '../ui/NoticeToast';
 import { StartScreen } from '../ui/StartScreen';
 import { MulliganModal } from '../ui/MulliganModal';
 import { CAMERA_FOV, CAMERA_POSITION, CAMERA_TARGET } from '../board/boardConfig';
+import { FxQualityToggle } from '../ui/FxQualityToggle';
+
+const VIGNETTE_STYLE: CSSProperties = {
+  position: 'absolute',
+  inset: 0,
+  pointerEvents: 'none',
+  background: 'radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.5) 100%)',
+};
 
 /**
  * Phase 1 app shell. Mounts the R3F canvas with a fixed angled camera looking
@@ -29,6 +38,7 @@ export function App() {
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
       <Canvas
         shadows
+        dpr={[1, 1.5]}
         camera={{ position: CAMERA_POSITION, fov: CAMERA_FOV, near: 1, far: 60 }}
         style={{ width: '100%', height: '100%' }}
         onCreated={({ camera }) => camera.lookAt(...CAMERA_TARGET)}
@@ -37,6 +47,9 @@ export function App() {
         <fog attach="fog" args={['#0d1015', 12, 22]} />
         <GameScene />
       </Canvas>
+      {/* Vignette as a free CSS overlay instead of a post-processing pass. */}
+      <div style={VIGNETTE_STYLE} />
+      <FxQualityToggle />
       <PointerControls />
       <InspectionPanel />
       <PileSearchHost />

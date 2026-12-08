@@ -2,6 +2,7 @@ import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import type { Card } from '../state/types';
 import { cardFaceDataUrl } from '../cards/cardFaceTexture';
 import { FONT_STACK, FRAME, RARITY_COLOR, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
+import { FLASH_CSS_KEY_PEAK, FLASH_PERIOD_MS, flashCssDelay } from '../fx/flash';
 
 /**
  * Shared military sci-fi chrome for the card-selection sub-menus (pile search,
@@ -25,7 +26,7 @@ const KIT_CSS = `
 .ew-scroll::-webkit-scrollbar-track { background: ${FRAME.metalLo}; }
 .ew-scroll::-webkit-scrollbar-thumb { background: ${FRAME.brassLo}; border-radius: 4px; }
 .ew-scroll { scrollbar-color: ${FRAME.brassLo} ${FRAME.metalLo}; scrollbar-width: thin; }
-@keyframes ew-pulse { 0%,100% { box-shadow: 0 0 6px 1px rgba(255,176,32,0.45); } 50% { box-shadow: 0 0 16px 4px rgba(255,176,32,0.8); } }
+@keyframes ew-pulse { 0%,100% { box-shadow: 0 0 4px 0 rgba(255,176,32,0.3); } ${FLASH_CSS_KEY_PEAK} { box-shadow: 0 0 18px 5px rgba(255,176,32,0.9); } }
 `;
 
 interface PanelProps {
@@ -195,7 +196,8 @@ export function CardFaceTile({ card, selected = false, alert = false, onClick, t
               ...RING_STYLE,
               borderColor: ring,
               boxShadow: selected ? `0 0 14px 2px ${FRAME.brassHi}aa` : undefined,
-              animation: !selected && alert ? 'ew-pulse 1.4s ease-in-out infinite' : undefined,
+              animation: !selected && alert ? `ew-pulse ${FLASH_PERIOD_MS}ms ease-out infinite` : undefined,
+              animationDelay: !selected && alert ? flashCssDelay() : undefined,
             }}
           />
         )}

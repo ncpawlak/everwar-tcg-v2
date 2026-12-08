@@ -55,13 +55,15 @@ import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
-import { RULE, abilityCardUnusable, echoLeadPenalty, equipAllowedOn, equipRestriction, highGroundAllows, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
+import { RULE, abilityCardUnusable, echoLeadPenalty, equipAllowedOn, equipRestriction, highGroundAllows, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
 import { parseSpell, spellCostOptions, type SpellIR } from '../abilities/spells';
 import { beginStep, finishStep, pierceTag, type StepResult } from '../cards/spellEngine';
 import { cpuSpellPick, cpuSpellWorthIt } from '../cards/spellAI';
 import { applyMaterialTrigger, applyOnSetAuto, applyOnSetPick, cpuOnSetPick, materialTriggers, onSetAutoUsable, onSetNeedsPick, onSetOptions, onSetTriggers, reorderDeckTop, type OnSetResult } from '../cards/onSetEngine';
 import { slotOfHero, taggedThisTurn } from '../cards/sideView';
-import { continuousEndOfTurn, isKnownContinuous, targetDesignationMill } from '../cards/continuousCards';
+import { activateScavenge, continuousEndOfTurn, isKnownContinuous, targetDesignationMill } from '../cards/continuousCards';
+import { continuousActivatableNow } from '../abilities/activated';
+import { activePinSlot, targetLegality } from './targetLegality';
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
 import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
@@ -221,6 +223,9 @@ export interface GameActions {
    * board, the ability is an activated one, and (if once-per-turn) it hasn't
    * been used this turn. */
   activateAbility: (cardId: CardId, abilityIndex: number) => void;
+  /** Activate a face-up player Continuous Ability Card (Battlefield Scavenge).
+   *  No-op unless `continuousActivatableNow`. */
+  activateContinuous: (cardId: CardId) => void;
   /** During an ability's `cost` step, pay with the picked card(s) (from the
    *  Hand, Replen or field, per the cost) and advance to the `target` step or
    *  resolve. No-op unless the pick is legal for the cost. */
@@ -2259,6 +2264,13 @@ export function createGameStore(
       finishActivation(cardId, ir, [], []);
     },
 
+    activateContinuous: (cardId) => {
+      const s = get();
+      if (!continuousActivatableNow(s, cardId)) return;
+      const r = activateScavenge(s, 'player', cardId);
+      if (r) set({ ...r.patch, notice: makeNotice(r.notice) });
+    },
+
     chooseAbilityCost: (picked) => {
       const s = get();
       const at = s.abilityTargeting;
@@ -2616,28 +2628,16 @@ export function createGameStore(
         const src = s.targeting;
         const weaponStrikes = { ...s.weaponStrikes };
         delete weaponStrikes[src];
-        const srcId = s.board[src];
-        const pinned = srcId ? pinnedTarget(s, srcId) : null;
-        const pinSlot = pinned ? OPP_SLOT_IDS.find((o) => s.opponentBoard[o] === pinned) : undefined;
-        if (pinSlot && legalTargets(s, 'opponent').includes(pinSlot) && (weapon || oppSlot !== pinSlot)) {
-          return { notice: makeNotice(`Moonrise Ambush: this attack must target ${s.opponentCards[pinned!]?.name}`) };
-        }
+        const verdict = targetLegality(s, src, oppSlot);
         if (weapon) {
+          const pin = activePinSlot(s, src);
+          if (pin) {
+            return { notice: makeNotice(`Moonrise Ambush: this attack must target ${s.opponentCards[s.opponentBoard[pin]!]?.name}`) };
+          }
           if (!canStrikeWeapon(s, src, oppSlot)) return s;
           weaponStrikes[src] = true;
-        } else if (legalTargets(s, 'opponent').includes(oppSlot) && !highGroundAllows(s, 'opponent', oppSlot, src)) {
-          return { notice: makeNotice(`${s.opponentCards[s.opponentBoard[oppSlot]!]?.name} can only be targeted by Heroes equipped with a Weapon`) };
-        } else if (!legalTargets(s, 'opponent').includes(oppSlot)) {
-          const forced = legalTargets(s, 'opponent') as OppSlotId[];
-          return {
-            notice: makeNotice(
-              !isTargetable(s, 'opponent', oppSlot)
-                ? `${s.opponentCards[s.opponentBoard[oppSlot]!]?.name} can't be targeted for attacks`
-                : forced.length
-                  ? `You must target ${s.opponentCards[s.opponentBoard[forced[0]]!]?.name}`
-                  : 'No legal target',
-            ),
-          };
+        } else if (!verdict.ok) {
+          return { notice: makeNotice(verdict.reason) };
         }
         return {
           attackTargets: { ...s.attackTargets, [src]: oppSlot },
