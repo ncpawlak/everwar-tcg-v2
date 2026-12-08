@@ -42,6 +42,8 @@ describe('P8 combat-trigger helpers (v3 wording)', () => {
     expect(ignoresArmorBars(a, 'normal')).toBe(true);
     expect(ignoresArmorBars(a, 'crit')).toBe(false);
     expect(ignoresArmorBars(combatHitAbilities(card({ abilities: [] }), equip([ANVIL])), 'crit')).toBe(true);
+    // A miss is not a Hit: its chip damage is still soaked by bars.
+    expect(ignoresArmorBars(combatHitAbilities(card({ abilities: [] }), equip([ANVIL])), 'miss')).toBe(false);
   });
 
   it('hasCombatHitAbility is true only when a combatHit ability is present', () => {

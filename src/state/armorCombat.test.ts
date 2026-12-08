@@ -13,9 +13,14 @@ describe('applyArmorToHit — flat Armor (no bars)', () => {
     expect(r.hpDamage).toBe(0);
   });
 
-  it('applies flat armor to a glancing hit too', () => {
-    const r = applyArmorToHit({ bars: 0, armor: 10 }, 'glancing', 25, 50);
-    expect(r.hpDamage).toBe(15);
+  it('applies flat armor to a miss\'s half damage too', () => {
+    const r = applyArmorToHit({ bars: 0, armor: 10 }, 'miss', 25, 50);
+    expect(r).toEqual({ bars: 0, hpDamage: 15, barsBroken: 0 });
+  });
+
+  it('a fumble deals nothing', () => {
+    const r = applyArmorToHit({ bars: 0, armor: 0 }, 'fumble', 0, 50);
+    expect(r).toEqual({ bars: 0, hpDamage: 0, barsBroken: 0 });
   });
 
   it('a crit against 0 bars deals the full (doubled) hit minus armor', () => {
@@ -31,9 +36,9 @@ describe('applyArmorToHit — Armor Bars', () => {
     expect(r).toEqual({ bars: 1, hpDamage: 0, barsBroken: 1 });
   });
 
-  it('a glancing hit also breaks one bar for no HP damage', () => {
-    const r = applyArmorToHit({ bars: 1, armor: 0 }, 'glancing', 25, 50);
-    expect(r).toEqual({ bars: 0, hpDamage: 0, barsBroken: 1 });
+  it('a miss is absorbed completely by a bar, which does NOT break', () => {
+    const r = applyArmorToHit({ bars: 1, armor: 0 }, 'miss', 25, 50);
+    expect(r).toEqual({ bars: 1, hpDamage: 0, barsBroken: 0 });
   });
 
   it('a crit against 2+ bars destroys two bars for no HP damage', () => {
@@ -55,8 +60,8 @@ describe('applyArmorToHit — Armor Bars', () => {
     expect(r.bars).toBe(0);
   });
 
-  it('a miss changes nothing — no bar is spent', () => {
-    const r = applyArmorToHit({ bars: 2, armor: 10 }, 'miss', 0, 50);
+  it('a fumble changes nothing — no bar is spent', () => {
+    const r = applyArmorToHit({ bars: 2, armor: 10 }, 'fumble', 0, 50);
     expect(r).toEqual({ bars: 2, hpDamage: 0, barsBroken: 0 });
   });
 });

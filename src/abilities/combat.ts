@@ -15,6 +15,7 @@
 import type { Card, RollOutcome } from '../state/types';
 import type { AbilityIR } from './abilityIR';
 import { parseAbilities } from './parseAbility';
+import { isHit } from '../state/diceRules';
 
 /** An attacker's resolved combat abilities, split by effect. */
 export interface CombatHitAbilities {
@@ -28,9 +29,10 @@ export interface CombatHitAbilities {
   ignoreArmorBarsNormalOnly?: boolean;
 }
 
-/** True when this hit outcome skips the target's Armor Bars. */
+/** True when this hit outcome skips the target's Armor Bars. Only real Hits
+ *  bypass bars; a miss's chip damage is still soaked by an intact bar. */
 export function ignoresArmorBars(a: CombatHitAbilities, outcome: RollOutcome): boolean {
-  return a.ignoreArmorBars && (!a.ignoreArmorBarsNormalOnly || outcome === 'normal');
+  return a.ignoreArmorBars && isHit(outcome) && (!a.ignoreArmorBarsNormalOnly || outcome === 'normal');
 }
 
 /** Collect the combat abilities of an attacker and its equipped card. */
@@ -72,7 +74,7 @@ export function finisherEliminates(
   target: Card | undefined,
   hit: HitContext,
 ): boolean {
-  if (!target || hit.outcome === 'miss') return false;
+  if (!target || !isHit(hit.outcome)) return false;
   return abilities.instantEliminate.some((ir) => {
     if (ir.effect.kind !== 'instantEliminate') return false;
     const g = ir.effect.gate;

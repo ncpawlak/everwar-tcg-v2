@@ -1096,7 +1096,7 @@ describe('P4 turn / phase mechanics', () => {
       expect(store.getState().phase).toBe('resolution');
       expect(Object.keys(store.getState().outcomePopups).sort()).toEqual(['A1', 'A2']);
       for (const slot of ['A1', 'A2'] as const) {
-        expect(['glancing', 'normal', 'miss', 'crit']).toContain(
+        expect(['fumble', 'normal', 'miss', 'crit']).toContain(
           store.getState().outcomePopups[slot].outcome,
         );
       }
@@ -1205,6 +1205,41 @@ describe('P4 turn / phase mechanics', () => {
     }
   });
 
+  it.each([
+    // [label, roll, opponent bars, expected HP, expected bars]
+    ['a miss chips half DMG through flat armor', 15, 0, 300 - (35 - 20), 0],
+    ['a miss is soaked by an Armor Bar that stays intact', 15, 1, 300, 1],
+    ['a fumble (roll 1) deals nothing', 1, 0, 300, 0],
+  ] as const)('%s', (_label, roll, armorBars, hp, bars) => {
+    vi.useFakeTimers();
+    const rnd = vi.spyOn(Math, 'random').mockReturnValue((roll - 1) / 20);
+    try {
+      const base = createInitialState();
+      const store = createGameStore({
+        ...base,
+        phase: 'battle',
+        board: { ...base.board, A1: 'card-hero-6' },
+        attackTargets: { A1: 'O1' },
+        cardsById: {
+          ...base.cardsById,
+          'card-hero-6': { ...base.cardsById['card-hero-6'], dmg: 70, acc: 70 },
+        },
+        ...withOpponent(base, 'O1', { hp: 300, armor: 20, armorBars }),
+      });
+
+      store.getState().advancePhase(); // battle -> resolution
+      vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS + DICE_ROLL_MS + DICE_HOLD_MS);
+
+      const s = store.getState();
+      const oppId = s.opponentBoard.O1!;
+      expect(s.currentHp[oppId] ?? 300).toBe(hp);
+      expect(s.currentArmorBars[oppId] ?? armorBars).toBe(bars);
+    } finally {
+      rnd.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it('Resolution with no attackers rolls nothing and still advances to End', () => {
     vi.useFakeTimers();
     try {
@@ -1220,8 +1255,8 @@ describe('P4 turn / phase mechanics', () => {
 
   it('an opponent reduced to 0 HP is slashed, then removed from the field', () => {
     vi.useFakeTimers();
-    // Force a low roll (1) so the remapped Hero's attack is a glancing hit, not a miss.
-    const rand = vi.spyOn(Math, 'random').mockReturnValue(0);
+    // Force a low roll (2) so the remapped Hero's attack is a normal hit (a 1 would fumble).
+    const rand = vi.spyOn(Math, 'random').mockReturnValue(0.05);
     try {
       const base = createInitialState();
       const oppId = 'opp-O1';
@@ -1263,9 +1298,9 @@ describe('P4 turn / phase mechanics', () => {
 describe('P7-S3 opponent-as-attacker combat (bidirectional)', () => {
   it('the opponent strikes a player A-card on its turn and sends a doomed one to the player graveyard', () => {
     vi.useFakeTimers();
-    // random() = 0 -> every D20 rolls a 1 (glancing), so every opponent attack
-    // deals half-DMG > 0 and is a guaranteed hit.
-    const rand = vi.spyOn(Math, 'random').mockReturnValue(0);
+    // random() = 0.05 -> every D20 rolls a 2 (a hit, or at worst a half-DMG
+    // miss), so every opponent attack deals damage > 0.
+    const rand = vi.spyOn(Math, 'random').mockReturnValue(0.05);
     try {
       const base = createInitialState();
       const store = createGameStore({
