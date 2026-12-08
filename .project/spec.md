@@ -1,134 +1,186 @@
-# Specification — Everwar TCG · Phase 1 (Card-Handling Vertical Slice)
+# Specification — Everwar TCG (current rules)
 
-> Written by the **Planner** after grilling the user, with **Senior Coder** feasibility input. Approved by the user before implementation begins. Scope is Phase 1 ONLY — the tactile card experience. No game rules.
-
-## 1. Objective
-
-A browser-based, angled-3D-board vertical slice that nails the *feel* of drawing and placing 3D-object cards, benchmarked against YuGiOh: Master Duel (animation quality / fluidity only). Success = it looks and feels premium and fluid, verified by rendered review.
-
-## 2. Tech Stack (Senior Coder confirmed for browser-first)
-
-- **Language:** TypeScript
-- **Rendering:** Three.js via **React Three Fiber (R3F)** + **drei** helpers
-- **App shell:** React + Vite
-- **State:** lightweight store (e.g. Zustand) holding authoritative deck/hand/board state; animations *visualize* state, they don't own it
-- **Animation:** tween/spring layer (e.g. `@react-spring/three` or GSAP) driving position/rotation/scale, with **interruptible** transitions
-- **Input:** pointer events + raycasting for card picking; drag projected onto a board plane
-- **Delivery:** browser first; desktop later via a wrapper (Tauri/Electron) — no rewrite
-
-## 3. Scene / Visuals
-
-- **Camera:** perspective, tilted down at an angled playmat (Master-Duel-style). Fixed in Phase 1 (no camera moves required).
-- **Board:** a playmat surface with a **deck zone** (right/side) and **3 placement spots** in a row.
-- **Cards:** procedural thin beveled mesh (rounded corners), distinct **front** (with a number 1–10) and **back** texture; casts shadows; subtle specular. No authored glTF art in Phase 1.
-- **Lighting:** basic key + fill + soft shadows, tuned for a premium look.
-
-## 4. Card Lifecycle & State Model
-
-Zones: `Deck → Hand → Dragging → Board`. Authoritative state:
-
-```
-deck:      cardId[]              // ordered stack, top = last drawn from
-hand:      cardId[]              // ordered left→right, drives fan layout
-board:     { slotA: id|null, slotB: id|null, slotC: id|null }
-dragging:  cardId | null
-```
-
-Actions: `drawCard()`, `beginDrag(id)`, `updateDrag(pointer)`, `hoverSlot(id|null)`, `dropCard(id, slotId|null)`, `returnToHand(id)`.
-
-## 5. Functional Requirements
-
-**FR1 — Deck.** 10 cards render stacked with small positional/rotational offsets so it reads as a physical deck.
-
-**FR2 — Opening draw.** On start, **5 cards auto-deal** in a **staggered sequence**: each top card pops off the deck and animates along an arc into the hand.
-
-**FR3 — Hand layout.** Cards in hand arrange in a **fan/arc**, re-flowing smoothly as cards are added/removed.
-
-**FR4 — Draw more.** After the opening 5, **clicking the deck** draws the next card (one per click) into the hand, until the deck is empty (10 total).
-
-**FR5 — Hover lift.** Hovering a hand card **lifts/scales** it slightly for readability (mouse).
-
-**FR6 — Drag.** **Click-and-hold** on a hand card begins a drag; the card follows the pointer (projected to a drag plane) with a natural lifted orientation/depth.
-
-**FR7 — Valid-target highlight.** While dragging, every **empty** board spot shows a **gold outline**. Filled spots do not highlight.
-
-**FR8 — Drop success.** Releasing over an empty spot **snaps** the card into that spot; it **stays put** (no re-pickup in Phase 1). The spot is now filled.
-
-**FR9 — Drop fail.** Releasing anywhere invalid (not over a spot, or over a filled spot) **smoothly animates the card back** to its position in the hand.
-
-**FR10 — Feel.** All transitions use easing and are **interruptible** (e.g. grabbing a card mid-layout doesn't break). Target smooth 60 FPS on a typical desktop browser.
-
-## 6. Out of Scope (Phase 1)
-
-Game rules/turns/win-conditions · real card data & abilities · re-picking placed cards · multiplayer/networking · accounts · audio · particle VFX · touch/mobile · multiple players/opponent · deck building.
-
-## 7. Acceptance Criteria
-
-Maps 1:1 to Success Criteria in `vision.md` + FR1–FR10. Logic (state transitions, fan-layout math, valid-drop rules) covered by unit tests; feel/animation quality confirmed by **rendered browser verification** (Constraint #14). No blocking issues; Senior + Reviewer sign-off.
-
-## 8. Open Questions
-
-**None.** Grill complete — spec is locked pending user approval (Gate 1).
-
----
-
-# Specification — Everwar TCG · Phase 2 (Game Board Setup)
-
-> Scoped by the Orchestrator after grilling the user; approved before implementation. Builds directly on the Phase 1 slice, reusing its state→selector→spring spine and DOM-driven input. Scope is Player 1's own field only (mirrored to Player 2 in a later phase). Still no game rules/turns.
+> This file describes the game **as implemented on `main`**. When code and this file
+> disagree, the code wins and this file should be fixed. Sources of truth:
+> `src/state/gameStore.ts` (turn flow, scoring), `src/state/cardData.ts` (catalog,
+> decks), `src/state/diceRules.ts` (dice), `src/state/armorCombat.ts` (armor),
+> `src/state/combatStats.ts` (stats, attack eligibility), `src/board/slotRules.ts`
+> (placement, tribute), `src/ai/opponentAI.ts` (CPU).
+>
+> The original Phase 1 and Phase 2 specs (a 10-card handling slice and a 12-card
+> typed board) are in git history. Per-phase plans are in `taskboard/` and
+> `architecture-log/`; per-release changes are in `CHANGELOG.md`.
 
 ## 1. Objective
 
-Turn the 3 generic Phase 1 slots into a **typed, multi-zone player field** that reads like a real TCG board, keeping the approved Phase 1 card feel (fan, hover, drag, snap/return) untouched.
+A browser 3D trading card game played against a CPU. The bar for feel and
+animation is Yu-Gi-Oh! Master Duel. The first side to **15 points** wins.
 
-## 2. Board Layout
+## 2. Tech Stack
 
-Three card families: **A**, **B**, **C** (4 slots each = 12 typed slots).
-
-```
-        A1 C1   A2 C2   A3 C3   A4 C4          [GRAVE]
-          B1      B2      B3      B4       [DECK]   [REPLEN]
-                     (hand fan below)
-```
-
-- **Top row:** four `[A | C]` pairs side by side — C sits immediately right of its paired A. Aligned horizontally with the **GRAVE** zone.
-- **Bottom row:** four `B` slots, each centered on the x-midpoint between its paired A and C. Aligned horizontally with the **DECK** + **REPLEN** zones.
-- **Right column:** deck (bottom), graveyard (above deck), replen (right of deck). GRAVE + REPLEN are **labeled empty placeholders — no behavior yet**.
+TypeScript · React 18 + Vite 5 · Three.js via React Three Fiber 8 + drei ·
+`@react-three/postprocessing` (optional bloom) · Zustand (authoritative state;
+animation only displays it) · `@react-spring/three` · Vitest. Browser-first; a
+desktop wrapper can come later without a rewrite.
 
 ## 3. Cards
 
-- Deck = **12 cards**, 4 each of A/B/C, dealt **interleaved** so the opening 5 is a mix of types.
-- Face shows the **type letter (A/B/C)** only (no color-coding, no index). Cream look retained.
-- Cards **shrink on the board/deck** (Master-Duel-style) while the **hand stays full size**.
+Three card families:
 
-## 4. State Model (delta from Phase 1)
+| Type | Family | Notes |
+|------|--------|-------|
+| **A** | **Hero** | Level 1–4, HP / DMG / ACC, flat Armor, Armor Bars, subtype (e.g. Infantry, Recon, Heavy, Medic, Engineer), allegiance (Coalition / Dictate), optional Unique and Commander flags, ability text |
+| **B** | **Ability** | Timing **Main**, **Battle** or **Cont.** (continuous) |
+| **C** | **Equipment** | Subtype Weapon / Armor / Loadout (Weapons also have a class: Assault, Precision, Suppressive or Breach); stat bonuses for the equipped Hero; optional Unique |
+
+- **Catalog:** 99 cards: 59 Heroes, 20 Equipment, 20 Ability cards (`HERO_LIBRARY`, `EQUIPMENT_LIBRARY`, `ABILITY_LIBRARY`).
+- **Special Hero:** a Level 3–4 Hero. **Normal Hero:** Level 1–2.
+- **Commanders:** Gladiator, Snow Viper, Killswitch and Goliath, all Level 4.
+- **Rarity** is cosmetic. Heroes follow level (1 Common, 2 Rare, 3 Epic, 4 Legendary); Equipment is Epic if Unique, otherwise Rare; Ability cards are Rare.
+- **Disturb** (card text): send the top card of your Deck to Replen.
+
+## 4. Decks and setup
+
+- **Decks are 40 cards.** A decklist may hold **at most 1 copy of a Unique card**; building a deck with more throws an error.
+- **Playable decks:** **Echo Overwatch** (Coalition: Echo and Recon precision) and **Zero Hour** (Dictate: Zero control). The game opens on a **Start menu** with **Play** and **Configure** (§12). Play leads to deck selection, which has a Back button. The player picks a deck and the CPU plays the other. Two more lists, "Arctic Vanguard" and "Iron Dictate", exist in `cardData.ts` but aren't offered. There is no deckbuilder.
+- **Difficulty:** the player then picks **Easy**, **Normal** or **Hard** for the CPU (§10).
+- **Opening hand:** both decks are shuffled and each side gets **5 cards**. The player is offered **one mulligan**: Keep, or shuffle the hand back into the deck and draw 5 new cards. The CPU decides its own mulligan at the same moment (§10).
+- **The player always takes the first turn.**
+
+## 5. Board
+
+Each side has **12 typed slots**: four columns of A, B and C.
 
 ```
-CardType = 'A' | 'B' | 'C'
-SlotId   = `${CardType}${1|2|3|4}`   // A1..A4, B1..B4, C1..C4 (type is derivable from the id)
-Card     = { id, type: CardType }    // replaces the Phase-1 number
-board    = Record<SlotId, CardId | null>   // 12 typed slots
+   A1 C1   A2 C2   A3 C3   A4 C4        [GRAVE]
+     B1      B2      B3      B4     [DECK] [REPLEN]
 ```
 
-## 5. Functional Requirements
+- The slot type is part of its id (`A1…A4`, `B1…B4`, `C1…C4`). The opponent's mirror uses `O1–O4` (Heroes), `OB1–OB4` and `OC1–OC4`.
+- A card can only go into an **empty slot of its own type**.
+- **Linked columns:** `Cn` is linked to `An` in the same column. Equipment in `Cn` belongs to the Hero in `An`:
+  - An Equipment card can only be placed in `Cn` while `An` holds a Hero, unless its own text lets it stand alone (`equipStandsAlone`). Some Equipment also only fits matching Heroes ("can only be equipped to …").
+  - When a Hero leaves the field (eliminated, or used as tribute material), its linked Equipment goes with it to the same pile. A Replen / Commit Set can keep one material's Equipment for the new Hero.
+  - When dragging an A or C card, hovering either slot in a column targets that card's own slot in the column. During Battle, clicking either slot of a column picks that column's Hero.
+- **Piles:** Deck, Graveyard (GY) and Replen, for each side.
 
-**FR1 — Typed field.** 12 slots render in the layout above; each slot shows its accepted type letter. Deck/graveyard/replen zones render (GRAVE/REPLEN labeled, empty).
+## 6. Turn structure
 
-**FR2 — Typed deck & deal.** 12-card deck (4×A/B/C), interleaved; auto-deal 5 then click-deck-to-draw is unchanged from Phase 1.
+Phases: **Draw → Main → Battle → Resolution → End**, then control passes to the
+other side. The turn counter goes up on every hand-over, so the player plays the
+odd turns (1, 3, 5, …) and the CPU plays the even turns. The CPU turn runs on its own with paced plays (the speed can be raised, §11).
 
-**FR3 — Typed cards.** Each card shows its A/B/C letter and shrinks to board scale when on the board/deck; hand cards stay full size.
+1. **Draw:** if the hand has fewer than **6** cards, draw up to 6; otherwise draw **1**. Draw then moves on to Main by itself. Drawing from an empty deck does nothing; there is no deck-out loss.
+2. **Main:** Set Heroes, equip Equipment, play Main-timing Ability cards, use activated abilities.
+3. **Battle:** declare attacks and play Battle-timing Ability cards. **The game's first turn (the player's turn 1) has no Battle**: Main goes straight to End. The CPU's first turn (turn 2) does have a Battle.
+4. **Resolution:** each declared attacker rolls a d20 (§8) and its hits are applied. Eliminated Heroes and their linked Equipment go to the GY, and the attacker's side scores (§9). If a Hero still has an attack left (from abilities) and there is a legal target, play goes back to Battle; otherwise it moves on to End.
+5. **End:**
+   - The side that just played scores the "no Heroes" check (§9).
+   - Continuous end-of-turn effects resolve.
+   - If the **Replen pile** has cards, it is **shuffled into the Deck**.
+   - Non-continuous Ability cards on that side's B row go to the GY; Cont. cards stay.
+   - End-of-turn counters and draws resolve (for example Scavenge The Dead).
 
-**FR4 — Type-gated placement.** A card may be set **only** into an **empty slot whose type matches** the card. Type-gated *only* — a C card does not require its paired A to be filled.
+## 7. Playing cards
 
-**FR5 — Type-gated highlight.** While dragging, only **matching-type empty slots** show the gold outline.
+### Heroes
+- **Level 1–2 Heroes** are Set for free into any empty A slot.
+- **Level 3–4 Heroes** need a tribute. Pick Heroes on your field whose **levels add up to exactly** the new Hero's level (`hasSubsetSum` / `tributeSetKind`):
+  - **Replen Set** (non-Commanders): the materials, with their linked Equipment, go to the **Replen pile**.
+  - **Commit Set** (Commanders): the materials, with their linked Equipment, go to the **Graveyard**.
+  - Some Heroes have Set permissions that change this:
+    - "can be Normal Set" with no materials (Rapid Deployment) skips the tribute.
+    - "can be Replen Set with N <subtype> Hero(es)" (e.g. Troop Lead) accepts N Heroes of that subtype at any level.
+  - When a tribute is possible, every A/C column lights up, even a full board. Dropping the card opens material selection, then you pick an empty A slot.
+- **A Hero Set this turn can't be used as a tribute material.**
+- **Set-turn attack rule:** a Hero can't attack on the turn it was Set unless a **Weapon** is equipped to it, or an ability allows it (e.g. Shock Deployment).
+- Some Heroes can't attack at all without a Weapon (`RULE.weaponRequired`).
 
-**FR6 — Invalid drop.** Releasing over a wrong-type, filled, or non-slot target springs the card back to the hand (Phase 1 behavior, now type-aware).
+### Equipment
+Place it into the linked C slot of a Hero (§5). Its stat bonuses (HP / DMG / ACC /
+Armor / Armor Bars, plus Medic-only HP) add to that Hero.
 
-**FR7 — Feel preserved.** The Phase 1 hand fan, hover-raise, drag, snap, and return are visually unchanged. Camera/hand retuned only to frame the wider board and keep a hover-raised card clear of the B row.
+### Ability cards
+- Play into an empty B slot during **your own** turn, in the matching window: **Main** cards in Main, **Battle** cards in Battle. **Cont.** cards stay on the field.
+- A card that would do nothing right now (no legal target, a cost you can't pay, an unmet condition) can't be played, for either side. Playing in the wrong window shows a notice.
+- "Only 1 … active at once" limits are enforced.
 
-## 6. Out of Scope (Phase 2)
+Abilities on Heroes, Equipment and Ability cards are parsed from their card text
+(`src/abilities/parseAbility.ts`). They resolve through shared engines, so a card
+works the same for the player and the CPU.
 
-Graveyard/replen behavior · Player 2 / opponent field · re-picking placed cards · A–C adjacency or any inter-slot rules · turns/win-conditions · real card data · audio/VFX · networking.
+## 8. Combat
 
-## 7. Acceptance Criteria
+- **Declaring attacks:** pick a Hero that is able to attack, then an enemy Hero. A target can be illegal because it is untargetable, a forced target ("must target") applies, a pinned Moonrise Ambush target applies, or a High Ground target needs a Weapon (`targetLegality.ts`). Each Hero attacks once per turn unless an ability grants more (`maxAttacks`).
+- **Dice:** one **d20** per attacker. The hit threshold is **t = ⌊ACC ÷ 10⌋** (ACC 70 hits on 7 or lower).
 
-Logic (typed slots, type-gated drop rules, board grid geometry, 12-slot hit-testing) covered by unit tests; board layout + card feel confirmed by **rendered browser verification** with user sign-off. Full suite green + typecheck clean.
+  | Roll | Outcome | DMG multiplier | Is a Hit? |
+  |------|---------|----------------|-----------|
+  | 20 | **Crit** (always) | ×2 | Yes |
+  | exactly t, Special Hero (Level 3–4) attacking | **Crit** | ×2 | Yes |
+  | 1 | **Fumble** | ×0 | No |
+  | 2 … t | **Normal** | ×1 | Yes |
+  | above t | **Miss** | ×0.5 | No |
+
+- **Hits vs misses** (`isHit`): only normal hits and crits are **Hits**. A miss still does its half damage, but it never triggers anything that needs a Hit: on-hit riders, finishers, Bunker Busting (break all bars), Disruptive Precision weapon strikes, or bar-ignoring abilities such as Anvil's. A fumble does nothing.
+- **Armor** (`applyArmorToHit`), applied to each attack:
+  - **Flat Armor** is subtracted from HP damage: `max(0, dmg − armor)`.
+  - **Armor Bars** absorb whole attacks:
+    - A **normal** hit breaks **1 bar** and deals **0** HP damage.
+    - A **miss** is soaked completely by any intact bar, which **does not break**. With no bars, the miss deals its half damage minus Armor.
+    - A crit against **2+ bars** breaks **2 bars** and deals **0** HP damage.
+    - A crit against **exactly 1 bar** breaks it and lets through a **normal (×1)** hit, minus Armor.
+    - A crit against **0 bars** deals the full doubled damage, minus Armor.
+    - A fumble changes nothing.
+  - Abilities can change this:
+    - Armor Piercing Rounds ignores bars and Armor, including on a miss: the half damage goes straight to HP.
+    - Anvil's normal hits ignore bars.
+    - Tankwalker reduces damage from unarmed attackers.
+    - Deployable Cover absorbs up to 40.
+- **Elimination:** a Hero at **0 HP** is eliminated at the end of Resolution. It and its linked Equipment go to its owner's GY.
+- **HP** is tracked per card, and a Hero that is not damaged has its full effective HP. Effective stats are base stats + Equipment + auras + turn buffs and debuffs (`combatStats.ts`).
+
+## 9. Scoring and winning
+
+- **Elimination in combat:** when a Hero is eliminated in Resolution, the attacking side scores **points equal to that Hero's level**. Heroes removed by Ability effects (e.g. Unfortunate Standoff) don't score.
+- **Empty field:** when a side **ends its own turn with no Heroes** on its field, the **other side scores 3**. The check is skipped on turn 1 (the player's first turn).
+- **The first side to 15 points wins** (`WIN_POINTS`). All turn flow stops when someone wins.
+
+## 10. CPU opponent
+
+The CPU uses the same rules modules and card engines as the player. Difficulty sets how it decides:
+
+| | Easy | Normal | Hard |
+|---|------|--------|------|
+| Mulligan | Never | If the hand has no free (Level 1–2) Hero | If the hand has fewer than 2 free Heroes |
+| Plays per turn | At most one card of each type | Fills open columns, tribute Sets, equips, casts Ability cards (up to 12 plays) | As Normal, and only tributes when the new Hero is clearly better than the materials |
+| Activated abilities | Never | Yes | Yes, with sharper value checks |
+| Equipment | First card onto the first column it fits | Best card onto the Hero it suits best | As Normal, but a Weapon goes first to a Hero Set this turn so it can attack |
+| Attacks | Same column, otherwise random | Takes a kill if it can, otherwise hits the lowest-HP target | Focus fire: strongest attackers first, kills weighted by the target's level |
+
+## 11. Presentation
+
+- Painted procedural card faces, backs and playmat; there is no illustrated art. The hand stays full size; board cards are scaled down.
+- **Graphics: Standard / High** toggle (High adds half-resolution bloom; `?nofx` forces it off). **Motion: Full / Reduced** toggle (Reduced removes camera shake, shockwaves, hand tilt and banner slides). **CPU: 1× / 2× / 3×** (▶▶ pill) runs the CPU's turn faster: its phase steps, plays, dice, End pause and banners. The player's turn and the CPU's choices stay the same. All three settings are saved locally.
+- UI rule: **flashing = you can act here**, **solid = a state is on**.
+- FX: summon god-rays, landing impact, attack lunge and recoil, impact sparks, damage numbers, destruction burst, and a full-width turn-change sweep.
+- **Input is mouse-only** (Escape closes modals). There is no audio.
+
+## 12. Configure screen (card catalog and builder)
+
+Opened from the Start menu (`src/ui/ConfigureScreen.tsx`, `src/catalog/`). Back returns to the menu.
+
+- **Catalog table:** all 99 cards with their sheet columns (Name, Type, SubType/Timing, Allegiance/Class, Species, Level, HP, DMG, ACC, Armor Bars, Armor, Unique, Commander, Ability 1–3) plus code-only fields. Columns sort; rows filter by type, allegiance and status and can be searched. Clicking a row previews the card.
+- **Card builder:** **+ New Card** creates a Hero, Equipment or Ability card with a live preview and validation:
+  - Names must be unique and Levels are 1–4.
+  - Commanders must be Level 4.
+  - Weapons need a weapon class, and only Weapons can have one.
+
+  Combo fields offer existing values and also accept new ones. Every row has **Edit**, **Delete** (with an inline confirm) and **Revert/Restore** for pending changes to built-in cards.
+- **Persistence:** the card store is saved to `data/custom-cards.json` through the dev/preview-server endpoint `/__card-store`. When that endpoint isn't there (a static build), it falls back to localStorage.
+- **Not playable:** new cards show as "Custom · not playable", and edits and removals of built-in cards show as pending. Matches still use only `src/state/cardData.ts`; the card store isn't read by the game, engines or AI.
+
+## 13. Out of scope (today)
+
+Audio · illustrated card art · playing custom or edited cards · deckbuilder or more selectable decks ·
+multiplayer or networking · accounts · keyboard, touch or gamepad play · deck-out loss.
