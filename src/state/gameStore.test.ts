@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS } from './gameStore';
+import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS } from './gameStore';
 import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
 import { COALITION_DECK, createInitialState, DECK_SIZE } from './cardData';
 import type { GameState, Card, OppSlotId } from './types';
@@ -880,6 +880,37 @@ describe('P4 turn / phase mechanics', () => {
       expect(store.getState().turn).toBe(turnBefore + 2);
       // The player's Draw auto-advances to Main once control returns.
       expect(store.getState().phase).toBe('main');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('CPU speed-up runs the opponent turn faster without changing player pacing', () => {
+    vi.useFakeTimers();
+    try {
+      const base = createInitialState();
+      const oppTurnMs = (speed: number) => {
+        const store = createGameStore(
+          { ...base, phase: 'end', activePlayer: 'player', opponentHand: [], opponentDeck: [] },
+          { cpuSpeed: () => speed },
+        );
+        store.getState().advancePhase(); // end -> opponent turn
+        let ms = 0;
+        while (store.getState().activePlayer === 'opponent' && ms < 60_000) {
+          vi.advanceTimersByTime(50);
+          ms += 50;
+        }
+        expect(store.getState().activePlayer).toBe('player');
+        // Back on the player's turn the Draw dwell is unscaled.
+        expect(store.getState().phase).toBe('draw');
+        vi.advanceTimersByTime(DRAW_PHASE_DWELL_MS / 2);
+        expect(store.getState().phase).toBe('draw');
+        return ms;
+      };
+      const normal = oppTurnMs(1);
+      const fast = oppTurnMs(3);
+      expect(normal).toBeGreaterThan(END_PHASE_DWELL_MS);
+      expect(fast).toBeLessThanOrEqual(Math.ceil(normal / 3 / 50) * 50 + 50);
     } finally {
       vi.useRealTimers();
     }

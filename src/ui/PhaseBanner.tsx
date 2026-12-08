@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { PHASE_LABEL } from '../state/types';
 import { useFxSettings } from '../fx/fxSettings';
+import { useCpuSpeed } from '../state/cpuSpeed';
 
 /**
  * Phase 4 phase-transition banner (DOM overlay). Whenever the phase changes
@@ -19,7 +20,7 @@ import { useFxSettings } from '../fx/fxSettings';
 
 const ANIM_MS = 1700;
 
-type Shown = { key: number; turnChange: boolean };
+type Shown = { key: number; turnChange: boolean; ms: number };
 
 export function PhaseBanner() {
   const phase = useGameStore((s) => s.phase);
@@ -27,6 +28,7 @@ export function PhaseBanner() {
   const activePlayer = useGameStore((s) => s.activePlayer);
   const turn = useGameStore((s) => s.turn);
   const reduced = useFxSettings((s) => s.reducedMotion);
+  const cpuSpeed = useCpuSpeed((s) => s.speed);
   const [shown, setShown] = useState<Shown | null>(null);
   const lastSide = useRef<string | null>(null);
 
@@ -34,8 +36,10 @@ export function PhaseBanner() {
     if (phaseAnnounce === 0) return;
     const turnChange = lastSide.current !== activePlayer;
     lastSide.current = activePlayer;
-    setShown({ key: phaseAnnounce, turnChange });
-    const t = window.setTimeout(() => setShown(null), ANIM_MS);
+    // CPU speed-up: the CPU's phases step faster, so its banners play faster too.
+    const ms = activePlayer === 'opponent' ? ANIM_MS / cpuSpeed : ANIM_MS;
+    setShown({ key: phaseAnnounce, turnChange, ms });
+    const t = window.setTimeout(() => setShown(null), ms);
     return () => window.clearTimeout(t);
     // activePlayer is read at announce time only.
   }, [phaseAnnounce]);
@@ -48,8 +52,8 @@ export function PhaseBanner() {
     return (
       <div data-ui-overlay style={WRAP_STYLE}>
         <style>{KEYFRAMES}</style>
-        <div key={shown.key} style={{ ...SWEEP_WRAP, animation: anim(reduced ? 'fade' : 'turn') }}>
-          {!reduced && <div style={{ ...STREAK_STYLE, background: streak(accent) }} />}
+        <div key={shown.key} style={{ ...SWEEP_WRAP, animation: anim(reduced ? 'fade' : 'turn', shown.ms) }}>
+          {!reduced && <div style={{ ...STREAK_STYLE, background: streak(accent), animation: `everwar-banner-streak ${shown.ms}ms cubic-bezier(0.45, 0, 0.2, 1) both` }} />}
           <div style={{ ...SWEEP_BAND, borderColor: `rgba(${accent}, 0.7)`, boxShadow: `0 0 28px rgba(${accent}, 0.25)` }}>
             <span style={{ ...TURN_LABEL, textShadow: `0 0 22px rgba(${accent}, 0.85)` }}>
               {mine ? 'Your Turn' : 'Enemy Turn'}
@@ -64,7 +68,7 @@ export function PhaseBanner() {
   return (
     <div data-ui-overlay style={WRAP_STYLE}>
       <style>{KEYFRAMES}</style>
-      <div key={shown.key} style={{ ...BANNER_STYLE, animation: anim(reduced ? 'fade' : 'slide') }}>
+      <div key={shown.key} style={{ ...BANNER_STYLE, animation: anim(reduced ? 'fade' : 'slide', shown.ms) }}>
         <span style={LABEL_STYLE}>{PHASE_LABEL[phase]}</span>
         <span style={SUB_STYLE}>Phase</span>
       </div>
@@ -72,8 +76,8 @@ export function PhaseBanner() {
   );
 }
 
-const anim = (name: 'slide' | 'turn' | 'fade') =>
-  `everwar-banner-${name} ${ANIM_MS}ms cubic-bezier(0.22, 1, 0.36, 1) both`;
+const anim = (name: 'slide' | 'turn' | 'fade', ms: number) =>
+  `everwar-banner-${name} ${ms}ms cubic-bezier(0.22, 1, 0.36, 1) both`;
 
 const streak = (rgb: string) =>
   `linear-gradient(100deg, rgba(${rgb},0) 0%, rgba(${rgb},0.35) 40%, rgba(255,255,255,0.9) 50%, rgba(${rgb},0.35) 60%, rgba(${rgb},0) 100%)`;
@@ -141,7 +145,6 @@ const STREAK_STYLE: CSSProperties = {
   bottom: -40,
   left: 0,
   width: '45%',
-  animation: `everwar-banner-streak ${ANIM_MS}ms cubic-bezier(0.45, 0, 0.2, 1) both`,
   mixBlendMode: 'screen',
   pointerEvents: 'none',
 };

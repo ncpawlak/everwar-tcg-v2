@@ -87,6 +87,10 @@ OPP_PHASE_STEP_MS         → Main   (opponentMainPhase; plays paced at OPP_PLAY
 
 `createInitialState()` seeds a real opponent deck and **no longer seeds O1–O3 dummies** — the opponent starts empty.
 
+#### CPU speed-up (`cpuSpeed.ts`)
+
+`createGameStore(initial, { cpuSpeed })` takes an optional live getter (default 1×). Inside the store, a local `setTimeout` shadows the global and divides every delay by the speed **while `activePlayer === 'opponent'`** (decided when the timer is scheduled), so all the constants above are scaled without touching each call site. The Main→Battle wait converts wall-clock `elapsed` back to paced ms (`elapsed * cpuPace()`). The app wires the getter to `useCpuSpeed` (zustand, `localStorage` key `everwar.cpuSpeed`, values 1/2/3), cycled by `CpuSpeedButton` in `FxQualityToggle.tsx`; `PhaseBanner` shortens its animation by the same factor on CPU announces. Tests pass `{ cpuSpeed: () => n }` and stay isolated from the global preference.
+
 ---
 
 ### Layer 2: Board Rules and Layout (`src\board\`)
