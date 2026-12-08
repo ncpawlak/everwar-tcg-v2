@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { accThreshold, classifyRoll, resolveRoll, isSpecialHero, DAMAGE_MULTIPLIER } from './diceRules';
+import { accThreshold, classifyRoll, resolveRoll, isSpecialHero, isHit, DAMAGE_MULTIPLIER } from './diceRules';
 
 describe('diceRules', () => {
   it('accThreshold scales base-10 ACC onto the d20 (÷10)', () => {
@@ -11,7 +11,7 @@ describe('diceRules', () => {
 
   it('classifies a Normal Hero with ACC 70 (hits on 7 or less) across the full d20', () => {
     const acc = 70;
-    expect(classifyRoll(1, acc)).toBe('glancing');
+    expect(classifyRoll(1, acc)).toBe('fumble');
     for (let r = 2; r <= 7; r++) expect(classifyRoll(r, acc)).toBe('normal');
     for (let r = 8; r <= 19; r++) expect(classifyRoll(r, acc)).toBe('miss');
     expect(classifyRoll(20, acc)).toBe('crit');
@@ -42,14 +42,22 @@ describe('diceRules', () => {
   it('resolveRoll scales DMG by the outcome multiplier', () => {
     const dmg = 40;
     const acc = 70;
-    expect(resolveRoll(1, dmg, acc)).toEqual({ roll: 1, outcome: 'glancing', damage: 20 });
+    expect(resolveRoll(1, dmg, acc)).toEqual({ roll: 1, outcome: 'fumble', damage: 0 });
     expect(resolveRoll(5, dmg, acc)).toEqual({ roll: 5, outcome: 'normal', damage: 40 });
-    expect(resolveRoll(10, dmg, acc)).toEqual({ roll: 10, outcome: 'miss', damage: 0 });
+    // A miss still chips half damage.
+    expect(resolveRoll(10, dmg, acc)).toEqual({ roll: 10, outcome: 'miss', damage: 20 });
     expect(resolveRoll(20, dmg, acc)).toEqual({ roll: 20, outcome: 'crit', damage: 80 });
     expect(resolveRoll(7, dmg, acc, true)).toEqual({ roll: 7, outcome: 'crit', damage: 80 });
   });
 
   it('exposes the expected damage multipliers', () => {
-    expect(DAMAGE_MULTIPLIER).toEqual({ glancing: 0.5, normal: 1, miss: 0, crit: 2 });
+    expect(DAMAGE_MULTIPLIER).toEqual({ fumble: 0, normal: 1, miss: 0.5, crit: 2 });
+  });
+
+  it('only normal hits and crits count as Hits', () => {
+    expect(isHit('normal')).toBe(true);
+    expect(isHit('crit')).toBe(true);
+    expect(isHit('miss')).toBe(false);
+    expect(isHit('fumble')).toBe(false);
   });
 });

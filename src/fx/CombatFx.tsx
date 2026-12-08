@@ -27,7 +27,8 @@ export function hitInfo(s: GameState, struck: 'opponent' | 'player', target: str
   const attackers: HitInfo['attackers'] = [];
   let crit = false;
   const consider = (slot: string, id: CardId | null | undefined, outcome: RollOutcome | undefined, key: (i: string) => string) => {
-    if (!id || !outcome || outcome === 'miss') return;
+    // A miss still chips damage, so it connects; only a fumble whiffs.
+    if (!id || !outcome || outcome === 'fumble') return;
     attackers.push({ slot, fxKey: key(id) });
     if (outcome === 'crit') crit = true;
   };

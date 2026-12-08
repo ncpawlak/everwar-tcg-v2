@@ -140,7 +140,7 @@ export interface Card {
    * slice. */
   abilities?: string[];
   /** Damage dealt on a normal hit (base-10). Only A (Vanguard) cards carry
-   * combat stats. Scaled by the Resolution roll (glancing ×0.5, crit ×2). */
+   * combat stats. Scaled by the Resolution roll (fumble ×0, miss ×0.5, crit ×2). */
   dmg?: number;
   /** Accuracy (base-10, ≤200). Only A (Vanguard) cards carry combat stats.
    * Sets the hit/miss thresholds on the d20 (threshold = acc / 10). */
@@ -372,14 +372,14 @@ export interface DiceState {
 }
 
 /** How a Resolution d20 roll landed against a card's accuracy. */
-export type RollOutcome = 'glancing' | 'normal' | 'miss' | 'crit';
+export type RollOutcome = 'fumble' | 'normal' | 'miss' | 'crit';
 
 /** The resolved combat result of one attacker's Resolution roll. */
 export interface RollResult {
   /** The d20 face (1-20). */
   roll: number;
   outcome: RollOutcome;
-  /** Damage this roll deals (DMG scaled by the outcome; 0 on a miss). */
+  /** Damage this roll deals (DMG scaled by the outcome; half on a miss, 0 on a fumble). */
   damage: number;
 }
 
@@ -570,7 +570,7 @@ export interface GameState {
    * settles; cleared entering End. */
   resolutionResults: Record<string, RollResult>;
   /** Outcome-announcement pop-ups, keyed by the attacking A-slot id. Populated
-   * the instant the dice disappear so a big HIT / MISS / GLANCING / CRITICAL
+   * the instant the dice disappear so a big HIT / MISS / FUMBLE / CRITICAL
    * label pops in above each of YOUR attackers, then self-clears. */
   outcomePopups: Record<string, RollResult>;
   /** Aggregated incoming damage per opponent slot for the current Resolution

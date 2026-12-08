@@ -18,7 +18,7 @@ import {
   linkedEquipment,
   slotEquipBonus,
 } from './combatStats';
-import { resolveRoll, isSpecialHero } from './diceRules';
+import { resolveRoll, isSpecialHero, isHit } from './diceRules';
 import { applyArmorToHit } from './armorCombat';
 import { parseAbilities, parseAbility } from '../abilities/parseAbility';
 import {
@@ -107,7 +107,7 @@ export const DICE_HOLD_MS = 600;
  * ANIM_MS (1700) — keep in sync if that banner timing changes.
  */
 export const RESOLUTION_ROLL_DELAY_MS = 1700;
-/** How long (ms) the outcome-announcement pop-up (HIT / MISS / GLANCING /
+/** How long (ms) the outcome-announcement pop-up (HIT / MISS / FUMBLE /
  * CRITICAL) stays above each attacker's stat plate after the dice vanish. */
 export const OUTCOME_POPUP_MS = 1600;
 /** How long (ms) to hold in Resolution after doomed cards leave for the
@@ -634,13 +634,15 @@ export function createGameStore(
        * Bar on the target, deal no HP damage, and mark the ability used this turn.
        * Otherwise Hidden Finisher is checked first (a low-HP Normal Hero is sent
        * straight to the Graveyard, ignoring armor); failing that, normal armor
-       * math applies. A miss (or a vacated target) is a no-op.
+       * math applies. A miss deals only its half damage through armor (bars soak it
+       * without breaking; no riders / finishers / weapon strike). A fumble (or a
+       * vacated target) is a no-op.
        */
       const applyCombatHit = (src: SlotId, bunkerBust: boolean) => {
         set((s) => {
           const result = s.resolutionResults[src];
           const targetSlot = s.attackTargets[src] as OppSlotId | null | undefined;
-          if (!result || result.outcome === 'miss' || !targetSlot) return {};
+          if (!result || result.outcome === 'fumble' || !targetSlot) return {};
           const oppId = s.opponentBoard[targetSlot];
           if (!oppId) return {};
           const defCard = s.opponentCards[oppId];
@@ -657,6 +659,7 @@ export function createGameStore(
 
           // Disruptive Precision: the strike hits the column's Weapon instead.
           if (s.weaponStrikes[src]) {
+            if (!isHit(result.outcome)) return {};
             const oc = `OC${targetSlot[1]}` as OppCSlotId;
             const wId = s.opponentCBoard[oc];
             if (!wId || s.opponentCards[wId]?.subType !== 'Weapon') return {};
@@ -671,7 +674,7 @@ export function createGameStore(
           let extra: Partial<GameState> = {};
           const acc = newHitRiderAcc(s);
           const onHit = (hpDamage: number, killed: boolean) => {
-            if (!srcId || result.outcome === 'miss') return;
+            if (!srcId || !isHit(result.outcome)) return;
             applyHitRiders(s, acc, {
               attackerId: srcId,
               atkCard: srcCard,
@@ -827,7 +830,7 @@ export function createGameStore(
           const src = queue[i];
           const s = get();
           const result = s.resolutionResults[src];
-          if (!result || result.outcome === 'miss') continue;
+          if (!result || result.outcome === 'fumble') continue;
           const targetSlot = s.attackTargets[src] as OppSlotId | null | undefined;
           if (!targetSlot) continue;
           const oppId = s.opponentBoard[targetSlot];
@@ -845,7 +848,7 @@ export function createGameStore(
           const bars = heroBars(s, 'opponent', targetSlot);
           // An instant elimination takes precedence: if it fires, no bunker prompt.
           const finisher = finisherEliminates(combat, defCard, { outcome: result.outcome, currentHp: cur, bars });
-          if (!finisher && combat.breakAllArmorBars && srcId) {
+          if (!finisher && isHit(result.outcome) && combat.breakAllArmorBars && srcId) {
             const used = s.usedActivatedAbilities[srcId] ?? [];
             const already = used.includes(combat.breakAllArmorBars.name);
             if (bars >= 1 && !already) {
@@ -1247,7 +1250,7 @@ export function createGameStore(
               // per hit (a bar absorbs one hit then breaks).
               for (const src of Object.keys(s.oppAttackTargets) as OppSlotId[]) {
                 const result = s.oppResolutionResults[src];
-                if (!result || result.outcome === 'miss') continue;
+                if (!result || result.outcome === 'fumble') continue;
                 const target = s.oppAttackTargets[src] as SlotId | null;
                 if (!target) continue;
                 const pid = s.board[target];
@@ -1266,9 +1269,11 @@ export function createGameStore(
                 const landed = result.outcome;
                 const rider = (hpDamage: number, killed: boolean) =>
                   attackerId &&
+                  isHit(landed) &&
                   applyHitRiders(s, acc, { attackerId, atkCard, atkEq, targetId: pid, outcome: landed, hpDamage, killed });
                 // Disruptive Precision: the strike destroys the column's Weapon instead.
                 if (s.oppWeaponStrikes[src]) {
+                  if (!isHit(result.outcome)) continue;
                   const cSlot = `C${target[1]}` as SlotId;
                   const wId = board[cSlot];
                   if (wId && s.cardsById[wId]?.subType === 'Weapon') {

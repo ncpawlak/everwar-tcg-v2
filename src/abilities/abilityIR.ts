@@ -209,7 +209,7 @@ export interface InstantEliminateEffect {
 
 /** "This Hero's [Normal ]Hits ignore Armor Bars." (Anvil) — passive combat
  *  modifier: the hit skips the target's Armor Bars (they are neither consumed
- *  nor absorb). `normalOnly` limits it to normal hits (not crits/glancing). */
+ *  nor absorb). `normalOnly` limits it to normal hits (not crits/misses). */
 export interface IgnoreArmorBarsEffect {
   kind: 'ignoreArmorBars';
   normalOnly?: true;

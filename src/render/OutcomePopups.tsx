@@ -7,7 +7,7 @@ import type { OppSlotId, RollOutcome, RollResult, SlotId, Vec3 } from '../state/
 /**
  * Outcome-announcement pop-up shown above each attacker's stat plate the instant
  * the Resolution dice vanish. A big word — MISS (grey) / HIT (white) /
- * GLANCING (cyan) / CRITICAL (gold) — pops in with a spring and floats up a
+ * FUMBLE (red) / CRITICAL (gold) — pops in with a spring and floats up a
  * touch. Shown over YOUR attacking cards; the incoming damage is shown over the
  * opponent target instead (see DamagePopups). Self-clears with the dice.
  *
@@ -19,15 +19,15 @@ import type { OppSlotId, RollOutcome, RollResult, SlotId, Vec3 } from '../state/
 const POPUP_LABEL: Record<RollOutcome, string> = {
   miss: 'MISS',
   normal: 'HIT',
-  glancing: 'GLANCING',
+  fumble: 'FUMBLE',
   crit: 'CRITICAL',
 };
 
-/** Color per outcome: miss grey, hit white, glancing cyan, crit gold. */
+/** Color per outcome: miss grey, hit white, fumble red, crit gold. */
 const POPUP_COLOR: Record<RollOutcome, string> = {
   miss: '#9aa6ad',
   normal: '#ffffff',
-  glancing: '#38c7d0',
+  fumble: '#e0584a',
   crit: '#ffcf3f',
 };
 

@@ -74,13 +74,13 @@ export interface LandedHit {
   atkCard: Card | undefined;
   atkEq: Card | undefined;
   targetId: CardId;
-  outcome: Exclude<RollOutcome, 'miss'>;
+  outcome: Extract<RollOutcome, 'normal' | 'crit'>;
   hpDamage: number;
   killed: boolean;
 }
 
 /**
- * Riders on a landed (non-miss) hit:
+ * Riders on a landed Hit (normal / crit; never a miss or fumble):
  * - Whisper: a Successful Hit makes the attacker untargetable next turn.
  * - Whiteout: inflicting damage while holding a Precision Weapon does the same.
  * - Pink Mist: once per turn, crit damage grants 1 extra attack.

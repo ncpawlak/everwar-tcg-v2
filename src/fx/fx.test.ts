@@ -158,11 +158,15 @@ describe('combat hits', () => {
 
   it('hitInfo lists connecting attackers and flags crits', () => {
     const s = {
-      attackTargets: { A1: 'O2', A2: 'O2', A3: 'O1' },
-      board: { A1: 'h1', A2: 'h2', A3: 'h3' },
-      resolutionResults: { A1: { outcome: 'crit' }, A2: { outcome: 'miss' }, A3: { outcome: 'normal' } },
+      attackTargets: { A1: 'O2', A2: 'O2', A3: 'O1', A4: 'O1' },
+      board: { A1: 'h1', A2: 'h2', A3: 'h3', A4: 'h4' },
+      resolutionResults: { A1: { outcome: 'crit' }, A2: { outcome: 'fumble' }, A3: { outcome: 'normal' }, A4: { outcome: 'miss' } },
     } as unknown as GameState;
     expect(hitInfo(s, 'opponent', 'O2')).toEqual({ attackers: [{ slot: 'A1', fxKey: 'p:h1' }], crit: true });
-    expect(hitInfo(s, 'opponent', 'O1').crit).toBe(false);
+    // A miss chips half damage, so it still connects.
+    expect(hitInfo(s, 'opponent', 'O1')).toEqual({
+      attackers: [{ slot: 'A3', fxKey: 'p:h3' }, { slot: 'A4', fxKey: 'p:h4' }],
+      crit: false,
+    });
   });
 });
