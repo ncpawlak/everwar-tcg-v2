@@ -10,19 +10,14 @@
 
 | Field | Value |
 |-------|-------|
-| **Current phase / gate** | Everwar TCG · **Phase 8 "Fractured Front"** — card set, ability engine, two constructed decks, CPU AI and animation polish are on `main` (last released version **0.10.3**; animation polish + extra catalog abilities sit under `[Unreleased]` in `CHANGELOG.md`). A full playable match against the CPU works end to end |
-| **Active branch** | `main` at `5455c6d` (merge of PR #9, CPU speed-up). Work happens on per-feature branches merged by PR |
-| **In-flight** | **In PR:** the **dice change** (branch `npawlakel-dice-miss-half-damage`, `283c6e3`):
-  - A miss deals half damage minus Armor. An Armor Bar soaks a miss without breaking.
-  - A roll of 1 is a Fumble for 0 damage, replacing Glancing.
-  - Misses aren't Hits, so on-hit effects don't trigger.
+| **Current phase / gate** | Everwar TCG · **Phase 8 "Fractured Front"** — card set, ability engine, two constructed decks, CPU AI and animation polish are on `main` (last released version **0.10.3**; animation polish, extra catalog abilities, the CPU speed-up, the dice change, the Start menu and the Configure screen sit under `[Unreleased]` in `CHANGELOG.md`). A full playable match against the CPU works end to end |
+| **Active branch** | `main` at `45ca8e7` (merge of PR #13, Configure screen). Work happens on per-feature branches merged by PR |
+| **In-flight** | **Planned only, nothing in code yet:**
+  - **Comeback / Last Stand scoring change**: a simulation is in progress.
+  - **Per-Hero hit/miss damage**: an optional `missDmg` stat that defaults to half of `dmg`, building on the dice miss rule ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)).
 
-  `spec.md` §8 already describes these rules. **Planned:**
-  - A **comeback / scoring change**.
-  - Separate hit and miss damage per Hero, through an optional `missDmg` stat that defaults to half of `dmg` and builds on the dice miss rule ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)).
-
-  None of these is on `main` yet. `spec.md` describes `main`, except for §8 dice, which follows the in-PR rules and is flagged there |
-| **Last milestone** | CPU speed-up (PR #9), after the animation polish (PR #8): Graphics Standard/High and Motion Full/Reduced toggles, summon god-rays, landing impacts, combat lunge/recoil and impact FX, destruction burst, battle targeting UX, hand playable rim and hover tilt, YOUR TURN / ENEMY TURN sweep |
+  `spec.md` describes `main` |
+| **Last milestone** | The Start menu (PR #12) and the Configure screen with the card catalog and card builder (PR #13), after the dice change (PR #11) and the CPU speed-up (PR #9) |
 | **Blocked on** | Nothing |
 | **Next up** | Pick the next direction from the open plans above, or from the known gaps below |
 | **Last updated** | 2026-12-08 — Orchestrator |
@@ -38,6 +33,18 @@
   - Battle-phase Ability cards, and the rule that Equipment needs a linked Hero.
 - **[Unreleased]:**
   - **Graphics: Standard/High** toggle (High adds bloom); **Motion: Full/Reduced** toggle.
+  - **Dice change** (PR #11):
+    - A miss deals half damage minus Armor.
+    - An Armor Bar soaks a miss without breaking.
+    - A roll of 1 is a Fumble for 0 damage, replacing Glancing.
+    - Misses aren't Hits, so on-hit effects don't trigger.
+  - **Start menu** (PR #12): **Play** (deck, then difficulty, then the match; deck selection has a Back button) and **Configure**.
+  - **Configure screen** (PR #13):
+    - A sortable, filterable, searchable table of all 99 cards; clicking a row previews the card.
+    - **+ New Card** builder for Hero / Equipment / Ability with a live preview, validation, and auto-fill fields.
+    - Edit, Delete and Revert for any row.
+    - Saved to `data/custom-cards.json` through the dev/preview-server endpoint `/__card-store`, falling back to localStorage when that endpoint isn't available.
+    - **Custom and edited cards aren't playable.** Matches still use `cardData.ts`.
   - **CPU speed-up** (PR #9): a ▶▶ **CPU 1×/2×/3×** pill next to Graphics and Motion, saved to localStorage. It only speeds up the timers on the CPU's turn (phase steps, plays, dice, End pause, and the CPU's phase banners). The CPU makes the same moves at any speed.
   - Summon god-rays, landing impact, combat lunge/recoil and impact FX, a destruction burst, and punchier damage numbers.
   - Battle targeting UX: reticles, attack arcs, attacker chips and a ready HUD.
@@ -48,7 +55,7 @@
 ### Known gaps
 - **No audio.** No sound effects or music.
 - **No card art.** Card faces are procedural canvas textures (frame, emblem symbols, stats); there is no illustrated art.
-- **Two selectable decks and no deckbuilder.** Only Echo Overwatch and Zero Hour can be picked. The Coalition "Arctic Vanguard" and Dictate "Iron Dictate" lists exist in `cardData.ts` but aren't offered.
+- **Two selectable decks and no deckbuilder.** Only Echo Overwatch and Zero Hour can be picked. The Configure screen can author cards, but they aren't playable yet. The Coalition "Arctic Vanguard" and Dictate "Iron Dictate" lists exist in `cardData.ts` but aren't offered.
 - **CPU-only play.** No local or online multiplayer.
 - **Mouse-only board.** No keyboard, touch or gamepad input; the keyboard only closes modals (Escape).
 - **No deck-out.** Drawing from an empty deck does nothing; the game ends only on points.

@@ -42,7 +42,7 @@ Three card families:
 ## 4. Decks and setup
 
 - **Decks are 40 cards.** A decklist may hold **at most 1 copy of a Unique card**; building a deck with more throws an error.
-- **Playable decks:** **Echo Overwatch** (Coalition: Echo and Recon precision) and **Zero Hour** (Dictate: Zero control). The player picks one on the start screen and the CPU plays the other. Two more lists, "Arctic Vanguard" and "Iron Dictate", exist in `cardData.ts` but aren't offered. There is no deckbuilder.
+- **Playable decks:** **Echo Overwatch** (Coalition: Echo and Recon precision) and **Zero Hour** (Dictate: Zero control). The game opens on a **Start menu** with **Play** and **Configure** (§12). Play leads to deck selection, which has a Back button. The player picks a deck and the CPU plays the other. Two more lists, "Arctic Vanguard" and "Iron Dictate", exist in `cardData.ts` but aren't offered. There is no deckbuilder.
 - **Difficulty:** the player then picks **Easy**, **Normal** or **Hard** for the CPU (§10).
 - **Opening hand:** both decks are shuffled and each side gets **5 cards**. The player is offered **one mulligan**: Keep, or shuffle the hand back into the deck and draw 5 new cards. The CPU decides its own mulligan at the same moment (§10).
 - **The player always takes the first turn.**
@@ -112,11 +112,6 @@ works the same for the player and the CPU.
 ## 8. Combat
 
 - **Declaring attacks:** pick a Hero that is able to attack, then an enemy Hero. A target can be illegal because it is untargetable, a forced target ("must target") applies, a pinned Moonrise Ambush target applies, or a High Ground target needs a Weapon (`targetLegality.ts`). Each Hero attacks once per turn unless an ability grants more (`maxAttacks`).
-> **Dice change in PR:** the dice and armor rules below are from branch
-> `npawlakel-dice-miss-half-damage` (commit `283c6e3`). Until that PR merges,
-> `main` still uses the old rules: a roll of 1 is **Glancing** (×0.5, breaks 1 bar),
-> a miss deals 0 damage, and any glancing hit counts as a Hit.
-
 - **Dice:** one **d20** per attacker. The hit threshold is **t = ⌊ACC ÷ 10⌋** (ACC 70 hits on 7 or lower).
 
   | Roll | Outcome | DMG multiplier | Is a Hit? |
@@ -171,7 +166,21 @@ The CPU uses the same rules modules and card engines as the player. Difficulty s
 - FX: summon god-rays, landing impact, attack lunge and recoil, impact sparks, damage numbers, destruction burst, and a full-width turn-change sweep.
 - **Input is mouse-only** (Escape closes modals). There is no audio.
 
-## 12. Out of scope (today)
+## 12. Configure screen (card catalog and builder)
 
-Audio · illustrated card art · deckbuilder or more selectable decks · multiplayer or
-networking · accounts · keyboard, touch or gamepad play · deck-out loss.
+Opened from the Start menu (`src/ui/ConfigureScreen.tsx`, `src/catalog/`). Back returns to the menu.
+
+- **Catalog table:** all 99 cards with their sheet columns (Name, Type, SubType/Timing, Allegiance/Class, Species, Level, HP, DMG, ACC, Armor Bars, Armor, Unique, Commander, Ability 1–3) plus code-only fields. Columns sort; rows filter by type, allegiance and status and can be searched. Clicking a row previews the card.
+- **Card builder:** **+ New Card** creates a Hero, Equipment or Ability card with a live preview and validation:
+  - Names must be unique and Levels are 1–4.
+  - Commanders must be Level 4.
+  - Weapons need a weapon class, and only Weapons can have one.
+
+  Combo fields offer existing values and also accept new ones. Every row has **Edit**, **Delete** (with an inline confirm) and **Revert/Restore** for pending changes to built-in cards.
+- **Persistence:** the card store is saved to `data/custom-cards.json` through the dev/preview-server endpoint `/__card-store`. When that endpoint isn't there (a static build), it falls back to localStorage.
+- **Not playable:** new cards show as "Custom · not playable", and edits and removals of built-in cards show as pending. Matches still use only `src/state/cardData.ts`; the card store isn't read by the game, engines or AI.
+
+## 13. Out of scope (today)
+
+Audio · illustrated card art · playing custom or edited cards · deckbuilder or more selectable decks ·
+multiplayer or networking · accounts · keyboard, touch or gamepad play · deck-out loss.
