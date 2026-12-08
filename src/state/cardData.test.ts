@@ -6,16 +6,37 @@ import {
   DECK_SIZE,
   OPENING_HAND_SIZE,
   SLOT_IDS,
+  buildCatalog,
+  buildDeckFromList,
+  COALITION_DECK,
+  DICTATE_DECK,
+  ECHO_OVERWATCH_DECK,
+  ZERO_HOUR_DECK,
 } from './cardData';
 
+describe('decklist construction rules', () => {
+  const catalog = buildCatalog((word, n) => `t-${word}-${n}`);
+
+  it('every decklist is 40 cards with at most 1 copy of each unique card', () => {
+    for (const list of [COALITION_DECK, DICTATE_DECK, ECHO_OVERWATCH_DECK, ZERO_HOUR_DECK]) {
+      expect(buildDeckFromList(list, catalog).deck).toHaveLength(DECK_SIZE);
+    }
+  });
+
+  it('rejects more than 1 copy of a unique card', () => {
+    expect(() => buildDeckFromList([{ name: 'Headhunter', count: 2 }], catalog)).toThrow(/unique card: Headhunter/);
+    expect(() => buildDeckFromList([{ name: 'PSR', count: 3 }], catalog)).not.toThrow();
+  });
+});
+
 describe('P2-S01 initial state', () => {
-  it('creates a 40-card constructed deck: 27 A, 7 B, 6 C', () => {
+  it('creates a 40-card constructed deck: 25 A, 8 B, 7 C', () => {
     const { cardsById, deck } = createInitialCards();
     expect(deck).toHaveLength(DECK_SIZE);
     expect(DECK_SIZE).toBe(40);
     const counts = { A: 0, B: 0, C: 0 } as Record<string, number>;
     for (const id of deck) counts[cardsById[id].type]++;
-    expect(counts).toEqual({ A: 27, B: 7, C: 6 });
+    expect(counts).toEqual({ A: 25, B: 8, C: 7 });
   });
 
   it('starts with a full deck, empty hand, twelve empty slots, and no drag', () => {
@@ -46,11 +67,11 @@ describe('P2-S01 initial state', () => {
     expect(a).toEqual(b);
     expect(a).toHaveLength(DECK_SIZE);
     // ...and the shuffle preserves the exact multiset of the constructed deck
-    // (its type composition is unchanged: 27 A / 7 B / 6 C).
+    // (its type composition is unchanged: 25 A / 8 B / 7 C).
     const { cardsById } = createInitialCards();
     const counts = { A: 0, B: 0, C: 0 } as Record<string, number>;
     for (const id of a) counts[cardsById[id].type]++;
-    expect(counts).toEqual({ A: 27, B: 7, C: 6 });
+    expect(counts).toEqual({ A: 25, B: 8, C: 7 });
   });
 
   it('shuffles BOTH decks on startup (order depends on the rng)', () => {

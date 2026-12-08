@@ -68,6 +68,20 @@ describe('mulligan + difficulty flow', () => {
     expect(store.getState().difficulty).toBe('hard');
   });
 
+  it('chooseDeck gives the player the picked deck and the CPU the other, first pick only', () => {
+    const store = createGameStore(createInitialState());
+    store.getState().chooseDeck('zero-hour');
+    store.getState().chooseDeck('echo-overwatch');
+    const s = store.getState();
+    expect(s.playerDeckId).toBe('zero-hour');
+    const names = (ids: string[], cards: Record<string, { name: string }>) => new Set(ids.map((id) => cards[id].name));
+    expect(names(s.deck, s.cardsById)).toContain('Shield of Zero');
+    expect(names(s.deck, s.cardsById)).not.toContain('Echo 1: Hill');
+    expect(names([...s.opponentDeck, ...s.opponentHand], s.opponentCards)).toContain('Echo 1: Hill');
+    expect(s.deck).toHaveLength(40);
+    expect(s.opponentDeck.length + s.opponentHand.length).toBe(40);
+  });
+
   it('mulligan shuffles the hand back, redraws 5, then starts turn 1 — only once', () => {
     vi.useFakeTimers();
     const base = createInitialState();

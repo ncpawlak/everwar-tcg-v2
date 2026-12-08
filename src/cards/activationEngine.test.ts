@@ -116,4 +116,15 @@ describe('activation engine — same rules for both sides', () => {
     const hurt = opp((c) => c.type === 'A' && c.id !== medic.id);
     expect(cpuActivationPlan(cpu([medic, hurt], { currentHp: { [hurt.id]: 5 } }), 'opponent', 'easy')).toBeNull();
   });
+
+  it('CPU uses Urgent Treatment unhurt when its Replen cost re-Sets Zero-Soldier', () => {
+    const nurse = opp(named('Masked Nurse'));
+    const zero = opp(named('Zero-Soldier'));
+    const filler = opp((c) => c.type === 'B');
+    const over = { difficulty: 'hard' as const, opponentReplen: [filler.id, zero.id] };
+    const plan = cpuActivationPlan(cpu([nurse], over), 'opponent', 'hard', true);
+    expect(plan).toMatchObject({ sourceId: nurse.id, costIds: [zero.id], chains: true });
+    // Without the chain card there's nothing to heal, so it holds.
+    expect(cpuActivationPlan(cpu([nurse], { ...over, opponentReplen: [filler.id] }), 'opponent', 'hard')).toBeNull();
+  });
 });

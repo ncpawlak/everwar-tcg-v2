@@ -1,4 +1,4 @@
-import type { Card, CardId, CardType, EquipStats, GameState, Rarity, SlotId } from './types';
+import type { Card, CardId, CardType, DeckId, EquipStats, GameState, Rarity, SlotId } from './types';
 import { shuffleArray } from './shuffle';
 
 /** The three typed families, in canonical order. A = Hero, B = Ability, C = Equipment. */
@@ -90,7 +90,7 @@ export const HERO_LIBRARY: readonly HeroData[] = [
   { name: "Glacial Engineer", subType: "Engineer", allegiance: "Coalition", level: 2, hp: 90, dmg: 70, acc: 80, armorBars: 0, armor: 10, unique: false, commander: false, abilities: ["Forward Intel: When this Hero is Normal Set, look at the top 3 cards of your Deck, then return them to the top of your Deck in any order."] },
   { name: "Siege Technician", subType: "Engineer", allegiance: "Coalition", level: 2, hp: 90, dmg: 80, acc: 90, armorBars: 0, armor: 10, unique: false, commander: false, abilities: [] },
   { name: "Drone Scout", subType: "Recon", allegiance: "Dictate", level: 2, hp: 80, dmg: 60, acc: 80, armorBars: 0, armor: 10, unique: false, commander: false, abilities: [] },
-  { name: "Shield of Zero", subType: "Heavy", allegiance: "Dictate", level: 2, hp: 110, dmg: 40, acc: 70, armorBars: 1, armor: 20, unique: false, commander: false, abilities: ["Ballistic Soak: While this Hero is on your field, other \"Zero\" Heroes you control cannot be targeted for attacks."] },
+  { name: "Shield of Zero", subType: "Heavy", allegiance: "Dictate", level: 2, hp: 110, dmg: 40, acc: 70, armorBars: 1, armor: 20, unique: false, commander: false, abilities: ["Ballistic Soak: While this Hero is on your field, \"Zero\" Heroes you control other than \"Shield of Zero\" cannot be targeted for attacks."] },
   { name: "Plated Paratrooper", subType: "Heavy", allegiance: "Dictate", level: 2, hp: 90, dmg: 60, acc: 80, armorBars: 0, armor: 20, unique: false, commander: false, abilities: [] },
   { name: "Jackal Infiltrator", subType: "Engineer", allegiance: "Dictate", level: 2, hp: 80, dmg: 70, acc: 70, armorBars: 0, armor: 20, unique: false, commander: false, abilities: ["Shadow Hack: When this Hero is used as material to Replen Set a \"Jackal\" Hero, you can send this Hero to the GY, then Disturb 1 card from your opponent's Deck."] },
   { name: "Drone Engineer", subType: "Engineer", allegiance: "Dictate", level: 2, hp: 60, dmg: 90, acc: 70, armorBars: 0, armor: 10, unique: false, commander: false, abilities: ["Drone Ops: While this Hero is equipped with a \"Drone\" Loadout, this Hero gains +20 ACC; while you control \"Drone Scout\", this Hero gains an additional +20 ACC."] },
@@ -125,19 +125,19 @@ export const EQUIPMENT_LIBRARY: readonly EquipmentData[] = [
   { name: "Kevlar Vest", subType: "Armor", weaponClass: "", unique: false, stats: { armor: 20 }, abilities: [] },
   { name: "AX15", subType: "Weapon", weaponClass: "Assault", unique: false, stats: { dmg: 20, acc: 50 }, abilities: [] },
   { name: "Tactical Plate Carrier", subType: "Armor", weaponClass: "", unique: false, stats: { hp: 30, armor: 40 }, abilities: [] },
-  { name: "Wingman", subType: "Weapon", weaponClass: "Assault", unique: false, stats: { dmg: 30, acc: 50 }, abilities: ["The first time this Weapon is sent to the GY, return it to your Hand instead."] },
+  { name: "Wingman", subType: "Weapon", weaponClass: "Assault", unique: true, stats: { dmg: 30, acc: 50 }, abilities: ["The first time this Weapon is sent to the GY, return it to your Hand instead."] },
   { name: "Assault Suit", subType: "Armor", weaponClass: "", unique: false, stats: { armor: 50 }, abilities: [] },
   { name: "Tankwalker", subType: "Armor", weaponClass: "", unique: false, stats: { hp: 30, armorBars: 1, armor: 50, unarmedReduction: 20 }, abilities: ["Incoming damage from Heroes not equipped with a Weapon is reduced by 20."] },
   { name: "Ballistic Armor Plate", subType: "Loadout", weaponClass: "", unique: false, stats: { armorBars: 1, destroyOnBarLoss: true }, abilities: ["Can only be equipped to Human Heroes. This Hero gains an additional Armor Bar. When that Armor Bar is destroyed, destroy this card."] },
   { name: "PSR", subType: "Weapon", weaponClass: "Precision", unique: false, stats: { dmg: 30, acc: 40 }, abilities: [] },
   { name: "Deployable Cover", subType: "Loadout", weaponClass: "", unique: false, abilities: ["When this Hero would take incoming damage, you can destroy this card, then reduce that incoming damage by 40."] },
-  { name: "Headhunter", subType: "Weapon", weaponClass: "Precision", unique: false, stats: { dmg: 20, acc: 60 }, abilities: ["When this Hero rolls a Critical Hit against a target with no Armor Bars, eliminate that Hero."] },
+  { name: "Headhunter", subType: "Weapon", weaponClass: "Precision", unique: true, stats: { dmg: 20, acc: 60 }, abilities: ["When this Hero rolls a Critical Hit against a target with no Armor Bars, eliminate that Hero."] },
   { name: "Thermal Recon Drone", subType: "Loadout", weaponClass: "", unique: false, abilities: ["All Heroes on your field gain +10 ACC for each Hero on your opponent's field."] },
   { name: "SAR", subType: "Weapon", weaponClass: "Suppressive", unique: false, stats: { dmg: 30 }, abilities: [] },
   { name: "BFR40", subType: "Weapon", weaponClass: "Suppressive", unique: false, stats: { dmg: 20, acc: 30 }, abilities: [] },
   { name: "High-Ground Deployment", subType: "Loadout", weaponClass: "", unique: false, abilities: ["Can only be equipped to Human Recon Heroes. This Hero cannot be targeted for attacks by Heroes that are not equipped with a Weapon."] },
   { name: "Anvil", subType: "Weapon", weaponClass: "Suppressive", unique: true, stats: { dmg: 30, acc: 40 }, abilities: ["This Hero's Normal Hits ignore Armor Bars.", "When this Hero eliminates an enemy Hero, your opponent discards 1 random card."] },
-  { name: "Whisper", subType: "Weapon", weaponClass: "Breach", unique: false, stats: { dmg: 30, acc: 50 }, abilities: ["When this Hero lands a Successful Hit, this Hero cannot be targeted for attacks during your opponent's next turn."] },
+  { name: "Whisper", subType: "Weapon", weaponClass: "Breach", unique: true, stats: { dmg: 30, acc: 50 }, abilities: ["When this Hero lands a Successful Hit, this Hero cannot be targeted for attacks during your opponent's next turn."] },
   { name: "Mobile Ammo Carrier", subType: "Loadout", weaponClass: "", unique: false, abilities: ["During your Battle Phase, after a Hero you control rolls a Successful Hit and deals damage, you can destroy this card, then that Hero can make 1 additional attack this turn."] },
   { name: "AX12", subType: "Weapon", weaponClass: "Breach", unique: false, stats: { dmg: 40, acc: 10 }, abilities: [] },
   { name: "Medi-Gel Vest", subType: "Armor", weaponClass: "", unique: false, stats: { hp: 40, medicHp: 40 }, abilities: ["While equipped to a Medic Hero, this Hero gains an additional 40 HP."] },
@@ -241,6 +241,98 @@ export const DICTATE_DECK: readonly DeckEntry[] = [
   { name: "Disarm", count: 1 },
 ];
 
+/**
+ * COALITION — "Echo Overwatch" (Echo + Recon precision): 25 Heroes + 7 Equipment
+ * + 8 Ability = 40. Stacks ACC on Recon/Echo shooters, protects them with Kodiak,
+ * and answers Armor Bars with Armor Piercing Rounds / Snow Viper.
+ */
+export const ECHO_OVERWATCH_DECK: readonly DeckEntry[] = [
+  { name: "Echo Reserve", count: 3 },
+  { name: "Tundra Rifleman", count: 3 },
+  { name: "Ridgewatch Sniper", count: 2 },
+  { name: "Forward Spotter", count: 1 },
+  { name: "Subzero Marksman", count: 3 },
+  { name: "Arctic Paratrooper", count: 2 },
+  { name: "Siege Technician", count: 2 },
+  { name: "Glacial Engineer", count: 1 },
+  { name: "Frostline Medic", count: 1 },
+  { name: "Echo 1: Hill", count: 1 },
+  { name: "Echo 2: Kodiak", count: 1 },
+  { name: "Echo 3: Parka", count: 1 },
+  { name: "Echo 4: Riko", count: 1 },
+  { name: "Devil Dog 1: Sandman", count: 1 },
+  { name: "Devil Dog 4: Brick", count: 1 },
+  { name: "Snow Viper", count: 1 },
+  { name: "PSR", count: 2 },
+  { name: "Headhunter", count: 1 },
+  { name: "AX15", count: 1 },
+  { name: "Wingman", count: 1 },
+  { name: "Tankwalker", count: 1 },
+  { name: "Mobile Ammo Carrier", count: 1 },
+  { name: "Snowmobile Transport", count: 2 },
+  { name: "Armor Piercing Rounds", count: 2 },
+  { name: "Wind Adjustments", count: 1 },
+  { name: "Disarm", count: 1 },
+  { name: "Battlefield Scavenge", count: 1 },
+  { name: "Team Contingency", count: 1 },
+];
+
+/**
+ * DICTATE — "Zero Hour" (Zero control): 23 Heroes + 8 Equipment + 9 Ability = 40.
+ * One armored Shield of Zero soaks attacks while the other Zero Heroes stay
+ * untargetable; Zero-Soldier recurs off discard outlets, Gladiator wipes Normals.
+ */
+export const ZERO_HOUR_DECK: readonly DeckEntry[] = [
+  { name: "Field Hacker", count: 3 },
+  { name: "Zero Path Escort", count: 3 },
+  { name: "Wasteland Soldier", count: 2 },
+  { name: "Shield of Zero", count: 2 },
+  { name: "Sprint Shooter", count: 2 },
+  { name: "Hooded Rifleman", count: 2 },
+  { name: "Masked Nurse", count: 2 },
+  { name: "Zero-Soldier", count: 1 },
+  { name: "Zero-Head", count: 1 },
+  { name: "Zero-Comm", count: 1 },
+  { name: "Zero-Loss", count: 1 },
+  { name: "Byrd, Jackal Support", count: 1 },
+  { name: "Gladiator", count: 1 },
+  { name: "Killswitch", count: 1 },
+  { name: "Tankwalker", count: 2 },
+  { name: "Ballistic Armor Plate", count: 1 },
+  { name: "AX15", count: 2 },
+  { name: "Headhunter", count: 1 },
+  { name: "Whisper", count: 1 },
+  { name: "PSR", count: 1 },
+  { name: "Dictate Reinforcement", count: 2 },
+  { name: "Alliance of Zero", count: 1 },
+  { name: "Team Contingency", count: 1 },
+  { name: "Armor Piercing Rounds", count: 2 },
+  { name: "Disarm", count: 1 },
+  { name: "Battlefield Scavenge", count: 1 },
+  { name: "Black Duffle Bag", count: 1 },
+];
+
+/** Decks offered on the start screen; the CPU plays whichever one the player didn't pick. */
+export const PLAYABLE_DECKS: Record<DeckId, { name: string; allegiance: string; blurb: string; list: readonly DeckEntry[] }> = {
+  'echo-overwatch': {
+    name: 'Echo Overwatch',
+    allegiance: 'Coalition',
+    blurb: 'High-accuracy Echo and Recon shooters, Kodiak as a bodyguard, Snow Viper to finish.',
+    list: ECHO_OVERWATCH_DECK,
+  },
+  'zero-hour': {
+    name: 'Zero Hour',
+    allegiance: 'Dictate',
+    blurb: 'Shield of Zero soaks attacks while Zero Heroes stay untargetable; Gladiator wipes the board.',
+    list: ZERO_HOUR_DECK,
+  },
+};
+
+/** The deck the CPU plays when the player picks `id`. */
+export function otherDeck(id: DeckId): DeckId {
+  return id === 'echo-overwatch' ? 'zero-hour' : 'echo-overwatch';
+}
+
 /** Rarity accent chosen by Hero level so higher-level Heroes read as rarer. */
 const RARITY_BY_LEVEL: Record<number, Rarity> = { 1: 'Common', 2: 'Rare', 3: 'Epic', 4: 'Legendary' };
 
@@ -342,11 +434,12 @@ export function buildCatalog(makeId: (word: string, n: number) => CardId): Recor
 }
 
 /**
- * Expand a decklist into concrete card instances against a catalog. The first
+ * Expand a decklist into concrete card instances against a catalog. Unique
+ * cards are limited to 1 copy per deck. The first
  * copy of a card reuses its canonical catalog id; extra copies get suffixed
  * instance ids (`<baseId>-c2`, `-c3`, ...) cloned from the catalog entry.
  */
-function buildDeckFromList(
+export function buildDeckFromList(
   list: readonly DeckEntry[],
   catalog: Record<CardId, Card>,
 ): { cards: Record<CardId, Card>; deck: CardId[] } {
@@ -357,6 +450,9 @@ function buildDeckFromList(
   for (const { name, count } of list) {
     const baseId = idByName.get(name);
     if (!baseId) throw new Error(`Deck references unknown card: ${name}`);
+    if (catalog[baseId].unique && count > 1) {
+      throw new Error(`Deck has ${count} copies of unique card: ${name} (max 1)`);
+    }
     for (let k = 0; k < count; k++) {
       const id: CardId = k === 0 ? baseId : (`${baseId}-c${k + 1}` as CardId);
       if (k > 0) cards[id] = { ...catalog[baseId], id };
@@ -368,16 +464,19 @@ function buildDeckFromList(
 
 /**
  * Build the player deck: the full catalog registered under `card-*` ids, with the
- * COALITION "Arctic Vanguard" 40-card decklist selected as the draw pile and
+ * COALITION "Echo Overwatch" 40-card decklist selected as the draw pile and
  * SHUFFLED on startup. `rand` is injectable so tests can seed a deterministic
  * order; production uses `Math.random`.
  */
-export function createInitialCards(rand: () => number = Math.random): {
+export function createInitialCards(
+  rand: () => number = Math.random,
+  decklist: readonly DeckEntry[] = ECHO_OVERWATCH_DECK,
+): {
   cardsById: Record<CardId, Card>;
   deck: CardId[];
 } {
   const catalog = buildCatalog((word, n) => `card-${word}-${n}` as CardId);
-  const { cards: dup, deck } = buildDeckFromList(COALITION_DECK, catalog);
+  const { cards: dup, deck } = buildDeckFromList(decklist, catalog);
   const cardsById = { ...catalog, ...dup };
   return { cardsById, deck: shuffleArray(deck, rand) };
 }
@@ -401,14 +500,17 @@ export function opponentDeckCardId(suffix: string): CardId {
 
 /**
  * Build the opponent's deck: the full catalog under the `opp-deck-*` namespace,
- * with the DICTATE "Iron Dictate" 40-card decklist selected and shuffled.
+ * with a 40-card decklist (default DICTATE "Zero Hour") selected and shuffled.
  */
-export function createOpponentDeck(rand: () => number = Math.random): {
+export function createOpponentDeck(
+  rand: () => number = Math.random,
+  decklist: readonly DeckEntry[] = ZERO_HOUR_DECK,
+): {
   cards: Record<CardId, Card>;
   deck: CardId[];
 } {
   const catalog = buildCatalog((word, n) => opponentDeckCardId(`${word}-${n}`));
-  const { cards: dup, deck } = buildDeckFromList(DICTATE_DECK, catalog);
+  const { cards: dup, deck } = buildDeckFromList(decklist, catalog);
   return { cards: { ...catalog, ...dup }, deck: shuffleArray(deck, rand) };
 }
 
@@ -422,14 +524,30 @@ export function createEmptyOppCBoard(): GameState['opponentCBoard'] {
   return { OC1: null, OC2: null, OC3: null, OC4: null };
 }
 
-/** A fresh game state: full catalog, shuffled Coalition draw pile, empty board,
- *  no drag. `rand` is injectable so tests can seed a deterministic shuffle. */
-export function createInitialState(rand: () => number = Math.random): GameState {
-  const { cardsById, deck } = createInitialCards(rand);
-  const { opponentBoard } = createInitialOpponents();
-  const oppDeck = createOpponentDeck(rand);
+/** Both sides' card lookups, draw piles and the CPU's opening hand, built from
+ *  the two decklists. Used at startup and again when the player picks a deck. */
+export function createDeckState(
+  playerDeck: readonly DeckEntry[],
+  opponentDecklist: readonly DeckEntry[],
+  rand: () => number = Math.random,
+): Pick<GameState, 'cardsById' | 'deck' | 'opponentCards' | 'opponentDeck' | 'opponentHand'> {
+  const { cardsById, deck } = createInitialCards(rand, playerDeck);
+  const oppDeck = createOpponentDeck(rand, opponentDecklist);
   const opponentDeck = [...oppDeck.deck];
   const opponentHand = opponentDeck.splice(opponentDeck.length - OPENING_HAND_SIZE, OPENING_HAND_SIZE).reverse();
+  return { cardsById, deck, opponentCards: oppDeck.cards, opponentDeck, opponentHand };
+}
+
+/** A fresh game state: full catalog, shuffled draw piles (`playerDeck` default
+ *  Echo Overwatch, `opponentDecklist` default Zero Hour), empty board, no drag.
+ *  `rand` is injectable so tests can seed a deterministic shuffle. */
+export function createInitialState(
+  rand: () => number = Math.random,
+  playerDeck: readonly DeckEntry[] = ECHO_OVERWATCH_DECK,
+  opponentDecklist: readonly DeckEntry[] = ZERO_HOUR_DECK,
+): GameState {
+  const { cardsById, deck, opponentCards, opponentDeck, opponentHand } = createDeckState(playerDeck, opponentDecklist, rand);
+  const { opponentBoard } = createInitialOpponents();
   return {
     cardsById,
     deck,
@@ -473,6 +591,7 @@ export function createInitialState(rand: () => number = Math.random): GameState 
     winner: null,
     notice: null,
     difficulty: null,
+    playerDeckId: null,
     mulligan: null,
     oppGySentTurn: {},
     playerGySentTurn: {},
@@ -485,7 +604,7 @@ export function createInitialState(rand: () => number = Math.random): GameState 
     phase: 'draw',
     activePlayer: 'player',
     phaseAnnounce: 0,
-    opponentCards: oppDeck.cards,
+    opponentCards,
     opponentBoard,
     opponentGraveyard: [],
     opponentDeck,

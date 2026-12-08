@@ -93,6 +93,9 @@ export interface EquipStats {
 /** CPU strength (start screen). */
 export type Difficulty = 'easy' | 'normal' | 'hard';
 
+/** A deck the player can pick on the start screen. */
+export type DeckId = 'echo-overwatch' | 'zero-hour';
+
 export interface Card {
   id: CardId;
   type: CardType;
@@ -482,6 +485,9 @@ export interface GameState {
   /** CPU strength picked on the start screen; null until chosen (the opening
    *  deal waits on it). */
   difficulty: Difficulty | null;
+  /** Deck the player picked on the start screen (the CPU plays the other one);
+   *  null until chosen. */
+  playerDeckId: DeckId | null;
   /** Opening-hand Keep/Mulligan choice: 'offer' while the prompt is up,
    *  'done' once resolved (one mulligan per game), null before the deal. */
   mulligan: 'offer' | 'done' | null;

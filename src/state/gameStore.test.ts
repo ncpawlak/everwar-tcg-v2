@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS } from './gameStore';
 import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
-import { createInitialState, DECK_SIZE } from './cardData';
+import { COALITION_DECK, createInitialState, DECK_SIZE } from './cardData';
 import type { GameState, Card, OppSlotId } from './types';
 import { effectiveStats } from './combatStats';
 import { heroCanAttack, opponentEffectiveStats } from './combatStats';
@@ -2874,7 +2874,7 @@ describe('Counters', () => {
   it('two Riflemen hitting 3 together each Set a Special; with none left the prompt is skipped and a notice shows', () => {
     vi.useFakeTimers();
     try {
-      const base = createInitialState();
+      const base = createInitialState(Math.random, COALITION_DECK);
       const rifles = Object.keys(base.cardsById).filter((id) => base.cardsById[id].name === 'Devil Dog Rifleman');
       const specials = base.deck.filter((id) => /^Devil Dog \d/.test(base.cardsById[id].name));
       // Keep exactly one Special in the Deck.

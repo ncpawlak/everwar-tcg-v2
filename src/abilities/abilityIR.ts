@@ -27,8 +27,10 @@ export interface HeroSelector {
   side: 'ally' | 'enemy';
   /** "this Hero" — only the ability's own card (or, for Equipment, its bearer). */
   self?: boolean;
-  /** "other" / "another" — every match except the ability's own card. */
+  /** "other "Zero" Heroes" — every match except the ability's own card. */
   excludeSelf?: boolean;
+  /** "… other than "Shield of Zero"" — excludes every card with this exact name. */
+  excludeName?: string;
   family?: string;
   allegiance?: string;
   subType?: string;

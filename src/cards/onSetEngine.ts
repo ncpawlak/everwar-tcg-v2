@@ -9,7 +9,8 @@ import type { CardId, Difficulty, GameState } from '../state/types';
 import type { AbilityIR, SetKind } from '../abilities/abilityIR';
 import { parseAbilities } from '../abilities/parseAbility';
 import { dominationVictims, onSetAbilities, type OnSetHit } from '../abilities/onSet';
-import { cardValue, equipValue } from '../ai/opponentAI';
+import { equipValue } from '../ai/values';
+import { nextDrawValue } from '../ai/chainAI';
 import { Draft, cardsOf, equipAt, heroSlotsOf, heroesOf, otherSide, pileOf, type Side } from './sideView';
 
 export interface OnSetResult {
@@ -173,7 +174,9 @@ export function cpuOnSetPick(s: GameState, side: Side, ir: AbilityIR, options: C
   }
   if (ir.effect.kind === 'peekDeckTop') {
     const cards = cardsOf(s, side);
-    return options.reduce((a, b) => (cardValue(cards[b]) > cardValue(cards[a]) ? b : a));
+    // Forward Intel: the card the CPU needs next goes on top.
+    const v = new Map(options.map((id) => [id, nextDrawValue(s, side, cards[id])]));
+    return options.reduce((a, b) => (v.get(b)! > v.get(a)! ? b : a));
   }
   return options[0];
 }

@@ -99,9 +99,9 @@ describe('P8 ability parser', () => {
   it('parses non-stat continuous effects (targeting + opponent restrictions)', () => {
     expect(
       parseAbility(
-        'Ballistic Soak: While this Hero is on your field, other "Zero" Heroes you control cannot be targeted for attacks.',
+        'Ballistic Soak: While this Hero is on your field, "Zero" Heroes you control other than "Shield of Zero" cannot be targeted for attacks.',
       ).effect,
-    ).toEqual({ kind: 'untargetable', target: { side: 'ally', excludeSelf: true, family: 'Zero' } });
+    ).toEqual({ kind: 'untargetable', target: { side: 'ally', excludeName: 'Shield of Zero', family: 'Zero' } });
     expect(
       parseAbility(
         'Polar Presence: While you control another "Echo" Hero, enemy Heroes can only target this Hero for attacks, if able.',

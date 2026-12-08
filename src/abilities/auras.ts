@@ -42,6 +42,7 @@ export function matchesSelector(card: Card, sel: HeroSelector, relation: 'ally' 
   if (sel.side !== relation) return false;
   if (sel.self && card.id !== sourceId) return false;
   if (sel.excludeSelf && card.id === sourceId) return false;
+  if (sel.excludeName && card.name === sel.excludeName) return false;
   if (sel.family && !card.name.includes(sel.family)) return false;
   if (sel.allegiance && card.allegiance !== sel.allegiance) return false;
   if (sel.subType && card.subType !== sel.subType) return false;
@@ -64,8 +65,9 @@ function conditionHolds(cond: AbilityCondition, source: Card, field: SideField):
   }
 }
 
-const allHold = (conds: AbilityCondition[] | undefined, source: Card, field: SideField) =>
-  (conds ?? []).every((c) => conditionHolds(c, source, field));
+/** Do all of an ability's `While …` conditions hold for `source` on `field`? */
+export const allHold = (conds: AbilityCondition[] | undefined, source: Card, field: SideField | Card[]) =>
+  (conds ?? []).every((c) => conditionHolds(c, source, toField(field)));
 
 /**
  * Collect the passive stat-auras active for one side. Sources are the side's

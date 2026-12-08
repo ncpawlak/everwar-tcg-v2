@@ -1,8 +1,9 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Card, CardId, CardType, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, SpellMemo, Vec3 } from './types';
+import type { Card, CardId, CardType, DeckId, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
-import { createInitialState, OPENING_HAND_SIZE } from './cardData';
-import { cheapestHandCard, equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
+import { createDeckState, createInitialState, OPENING_HAND_SIZE, otherDeck, PLAYABLE_DECKS } from './cardData';
+import { equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
+import { cheapestHandCard, counterCashIn, damageCounterBonus } from '../ai/chainAI';
 import { canDropCard, requiresTribute, canAffordTribute, validTargetSlots, tributeSetKind, setThisTurn, equipStandsAlone } from '../board/slotRules';
 import { shuffleArray } from './shuffle';
 import {
@@ -54,7 +55,7 @@ import { counterAbility, topSpecialOfFamily } from '../abilities/counters';
 import type { AbilityIR } from '../abilities/abilityIR';
 import { onSentAbilities, pileActivatedAbilityFor } from '../abilities/pile';
 import { combatHitAbilities, finisherEliminates, ignoresArmorBars } from '../abilities/combat';
-import { abilityCardUnusable, echoLeadPenalty, equipAllowedOn, equipRestriction, highGroundAllows, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
+import { RULE, abilityCardUnusable, echoLeadPenalty, equipAllowedOn, equipRestriction, highGroundAllows, isTargetable, legalTargets, playWindow, playerAbilityCardBlocked, playerCanPlayNow, wrongWindowNotice } from '../abilities/cardRules';
 import { parseSpell, spellCostOptions, type SpellIR } from '../abilities/spells';
 import { beginStep, finishStep, pierceTag, type StepResult } from '../cards/spellEngine';
 import { cpuSpellPick, cpuSpellWorthIt } from '../cards/spellAI';
@@ -305,6 +306,9 @@ export interface GameActions {
   beginDrawPhase: () => void;
   /** Start screen: lock in the CPU difficulty (first pick wins). */
   chooseDifficulty: (d: Difficulty) => void;
+  /** Start screen: pick the player's deck (first pick wins, before the
+   *  difficulty). Rebuilds both draw piles; the CPU gets the other deck. */
+  chooseDeck: (id: DeckId) => void;
   /** After the opening deal: open the Keep/Mulligan prompt (once per game). */
   offerMulligan: () => void;
   /**
@@ -994,7 +998,7 @@ export function createGameStore(
           });
           const attackers = OPP_SLOT_IDS.flatMap((o) =>
             s.opponentBoard[o] && heroCanAttack(s, 'opponent', o)
-              ? [{ slot: o, dmg: opponentEffectiveStats(s, o).dmg.value }]
+              ? [{ slot: o, dmg: opponentEffectiveStats(s, o).dmg.value, damageBonus: damageCounterBonus(s, 'opponent', s.opponentBoard[o]!) }]
               : [],
           );
           const plan = planAttacks({ attackers, targets, forced: null, difficulty: cpuDifficulty() });
@@ -1070,12 +1074,28 @@ export function createGameStore(
           set({ notice: makeNotice(`Scavenge The Dead — CPU draws ${sc.n}`) });
           for (let i = 0; i < sc.n; i++) drawOpponentCard();
         }
-        // Opponent Heroes whose damage counters hit the threshold transform now.
+        // "At the end of your turn, place 1 counter on this Hero" (CPU side).
+        set((s) => {
+          const counters = { ...s.counters };
+          let any = false;
+          for (const o of OPP_SLOT_IDS) {
+            const id = s.opponentBoard[o];
+            const ca = id ? counterAbility(s.opponentCards[id]) : null;
+            if (!id || !ca || ca.effect.gain !== 'endOfTurn') continue;
+            counters[id] = (counters[id] ?? 0) + 1;
+            any = true;
+          }
+          return any ? { counters } : {};
+        });
+        // Opponent Heroes whose counters hit the threshold transform now; an
+        // optional payoff (Devil Dog Reinforcement) only when it's an upgrade.
         const st = get();
         for (const o of OPP_SLOT_IDS) {
           const id = st.opponentBoard[o];
           const ca = id ? counterAbility(st.opponentCards[id]) : null;
-          if (id && ca && (st.counters[id] ?? 0) >= ca.effect.threshold) counterTransform('opponent', id);
+          if (!id || !ca || (st.counters[id] ?? 0) < ca.effect.threshold) continue;
+          if (ca.ir.optional && (cpuDifficulty() === 'easy' || !counterCashIn(get(), 'opponent', id))) continue;
+          counterTransform('opponent', id);
         }
         set((s) => {
           // Mirror of the player's End cleanup: non-continuous Ability cards go to the GY.
@@ -1425,7 +1445,7 @@ export function createGameStore(
         if (!cpuSpellWorthIt(s, 'opponent', ir, cardId, d)) return null;
         let costPick: CardId | null = null;
         if (ir.cost) {
-          costPick = cheapestHandCard(s, cardId, (c) => !ir.cost!.heroOnly || c.type === 'A');
+          costPick = cheapestHandCard(s, cardId, ir.cost.to, (c) => !ir.cost!.heroOnly || c.type === 'A');
           if (!costPick) return null;
         }
         const pay: OppFx[] = costPick
@@ -1643,9 +1663,9 @@ export function createGameStore(
 
       /** The next once-per-turn activated ability the CPU (Normal/Hard) wants,
        *  resolved through the shared activation engine. */
-      const planOppActivation = (): OppAbility | null => {
+      const planOppActivation = (chainsOnly = false): OppAbility | null => {
         const s = get();
-        const plan = cpuActivationPlan(s, 'opponent', cpuDifficulty());
+        const plan = cpuActivationPlan(s, 'opponent', cpuDifficulty(), chainsOnly);
         if (!plan) return null;
         const { sourceId, ir, costIds, targetIds } = plan;
         const name = s.opponentCards[sourceId]?.name ?? ir.name;
@@ -1660,9 +1680,10 @@ export function createGameStore(
       /**
        * One CPU Main-phase play, re-reading the live board each time. Easy plays
        * at most one card of each type (Hero, Equipment, Ability) per turn, never
-       * tribute Sets, and casts last. Normal/Hard first cast searching spells (so
+       * tribute Sets, and casts last. Normal/Hard first use an activation that
+       * sets off a chain, tribute if the field is full, cast searching spells (so
        * the new cards can be Set this turn), then tribute Set, fill every open
-       * column with their strongest Heroes, and equip until nothing is left.
+       * column with their best Heroes, and equip until nothing is left.
        */
       const opponentPlayStep = (played: Record<CardType, number>, done: () => void): CardType | null => {
         if (!oppActive() || get().winner) return null;
@@ -1672,16 +1693,33 @@ export function createGameStore(
         const can = (t: CardType) => !easy || played[t] === 0;
 
         const settle = () => setTimeout(done, OPP_PLAY_STEP_MS);
+        const tribute = (plan: TributePlan) => {
+          const mats = plan.materials.flatMap((o) => (s.opponentBoard[o] ? [s.opponentBoard[o]!] : []));
+          oppTributeSet(plan);
+          afterOppSet(plan.cardId, plan.kind, mats, done);
+          return 'A' as const;
+        };
+        if (!easy) {
+          // Chain first: an activation whose cost sets off a payoff (Zero-Soldier
+          // re-Setting itself) goes before Sets fill the slot it needs.
+          const chain = planOppActivation(true);
+          if (chain) {
+            runOppAbilities([chain], done);
+            return 'A';
+          }
+          // A full field opens a slot by tributing before spending cards on spells.
+          const full = OPP_SLOT_IDS.every((o) => s.opponentBoard[o]);
+          const early = can('A') ? planTribute(s, d) : null;
+          if (early && full && early.materials.length >= 2) return tribute(early);
+          // Overpower (Gladiator): Set it before casting Ability cards so each one buffs it.
+          if (early && RULE.overpower(s.opponentCards[early.cardId]) && s.opponentHand.some((id) => s.opponentCards[id]?.type === 'B'))
+            return tribute(early);
+        }
         if (!easy && castOppSpell('main', done)) return 'B';
 
         if (can('A')) {
           const plan = planTribute(s, d);
-          if (plan) {
-            const mats = plan.materials.flatMap((o) => (s.opponentBoard[o] ? [s.opponentBoard[o]!] : []));
-            oppTributeSet(plan);
-            afterOppSet(plan.cardId, plan.kind, mats, done);
-            return 'A';
-          }
+          if (plan) return tribute(plan);
           const slot = OPP_SLOT_IDS.find((o) => !s.opponentBoard[o]);
           const cardId = slot ? pickFreeHero(s, d) : null;
           if (slot && cardId) {
@@ -2509,6 +2547,13 @@ export function createGameStore(
     beginDrawPhase: () => goToPhase('draw'),
 
     chooseDifficulty: (d) => set((s) => (s.difficulty ? s : { difficulty: d })),
+
+    chooseDeck: (id) =>
+      set((s) =>
+        s.playerDeckId || s.difficulty
+          ? s
+          : { playerDeckId: id, ...createDeckState(PLAYABLE_DECKS[id].list, PLAYABLE_DECKS[otherDeck(id)].list) },
+      ),
 
     offerMulligan: () => set((s) => (s.mulligan === null && s.phaseAnnounce === 0 ? { mulligan: 'offer' } : s)),
 
