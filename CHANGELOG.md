@@ -21,6 +21,10 @@
 ## [Unreleased]
 
 #### Added
+- Animation polish (`src/fx/`): post-processing (HDR bloom, ACES tone mapping, vignette; `?nofx` URL flag to compare), trauma-based camera shake, GPU particle bursts, and a shared UI flash clock.
+  - UI rule: **flashing = the player can act here**, **solid = a state is on**. Drag/summon target slots, attack-ready Heroes and the amber pile flash in sync; turn frame, declared attacks and Armor glow are solid.
+  - Summon reveal: the flat gold ripple is replaced by turning god-rays, a backlight glow and rising motes (crimson for opponent reveals).
+  - Landing: a summoned card hits its slot with dust, sparks, a mat shockwave and a camera jolt scaled by Hero level.
 - Abilities for catalog cards outside the two decklists now work for player and CPU:
   - Battle Ability Cards: 10x Scope, Wind Adjustments, Armor Piercing Rounds (ignores Armor Bars/Value).
   - Equipment: Thermal Recon Drone (+10 ACC per enemy Hero), High-Ground Deployment (Recon-only; unarmed attackers can't target), Deployable Cover (auto −40 incoming), Mobile Ammo Carrier (auto extra attack after a damaging hit).

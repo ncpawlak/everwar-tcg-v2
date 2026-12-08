@@ -1,16 +1,16 @@
-import { useEffect, useMemo } from 'react';
-import { useFrame } from '@react-three/fiber';
-import * as THREE from 'three';
+import { useMemo } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { BOARD_Y, BOARD_CARD_WIDTH, BOARD_CARD_HEIGHT, SLOT_POSITIONS } from '../board/boardConfig';
 import { heroCanAttack } from '../state/combatStats';
 import type { SlotId } from '../state/types';
 import { makeFrameGeometry } from './FieldTurnHighlight';
+import { useFlashMaterial } from '../fx/glowMaterials';
 
 /**
- * During the player's Battle phase, a pulsing gold frame hugs each A–C column
+ * During the player's Battle phase, a flashing gold frame hugs each A–C column
  * whose Hero can still attack this turn (it passes the Set-turn rule and hasn't
- * declared a target yet). Declared columns switch to the slot attack highlight.
+ * declared a target yet). Flashing = "you can act here" (animation polish UI
+ * rule). Declared columns switch to the solid slot attack highlight.
  */
 
 const COLUMNS: SlotId[] = ['A1', 'A2', 'A3', 'A4'];
@@ -35,23 +35,8 @@ export function AttackReadyFrames() {
   }, []);
   const geom = useMemo(() => makeFrameGeometry(rect.w, rect.h, 0.16, 0.045), [rect.w, rect.h]);
 
-  // One shared material so every ready column pulses in sync.
-  const material = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: '#ffcf3f',
-        transparent: true,
-        opacity: 0.8,
-        toneMapped: false,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    [],
-  );
-  useEffect(() => () => material.dispose(), [material]);
-  useFrame(({ clock }) => {
-    material.opacity = 0.35 + 0.6 * (0.5 + 0.5 * Math.sin(clock.elapsedTime * 4.2));
-  });
+  // One shared material so every ready column flashes in sync.
+  const material = useFlashMaterial('#ffcf3f', { min: 0.2, max: 1, intensity: 1.8 });
 
   if (!ready.length) return null;
   return (

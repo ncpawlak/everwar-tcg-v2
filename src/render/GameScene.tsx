@@ -3,7 +3,7 @@ import { BoardView } from './BoardView';
 import { SlotView } from './SlotView';
 import { CardEntity } from './CardEntity';
 import { AZoneStats } from './AZoneStats';
-import { SummonRipple } from './SummonRipple';
+import { SummonFx } from '../fx/SummonFx';
 import { ResolutionDice } from './ResolutionDice';
 import { OutcomePopups } from './OutcomePopups';
 import { DamagePopups } from './DamagePopups';
@@ -18,6 +18,11 @@ import { AttackReadyFrames } from './AttackReadyFrames';
 import { FieldTurnHighlight } from './FieldTurnHighlight';
 import { ThreeBridge } from './ThreeBridge';
 import { DeckCounts } from './DeckCounts';
+import { ParticleLayer } from '../fx/particles/ParticleLayer';
+import { CameraShake } from '../fx/CameraShake';
+import { PostFx } from '../fx/PostFx';
+import { GroundFx } from '../fx/GroundFx';
+import { LandingFx } from '../fx/LandingFx';
 
 /**
  * Phase 1 scene composition. Lights + playmat + slots + one CardEntity per card
@@ -61,7 +66,7 @@ export function GameScene() {
         <CardEntity key={id} cardId={id} />
       ))}
       <AZoneStats />
-      <SummonRipple />
+      <SummonFx />
       <TargetingArrows />
       <ResolutionDice />
       <OutcomePopups />
@@ -70,6 +75,12 @@ export function GameScene() {
       <DeckCounts />
       <DestructionFx />
       <OpeningDeal />
+      <GroundFx />
+      <LandingFx />
+      <ParticleLayer layer="normal" />
+      <ParticleLayer layer="additive" />
+      <CameraShake />
+      {location.search.includes('nofx') ? null : <PostFx />}
     </>
   );
 }

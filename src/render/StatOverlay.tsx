@@ -147,18 +147,13 @@ function FractureFx({ x, width, onDone }: { x: number; width: number; onDone: ()
   );
 }
 
-/** Blue glow behind the plate while the Hero has Armor Bars (gentle pulse). */
+/** Blue glow behind the plate while the Hero has Armor Bars. Solid — armor is a
+ *  state, not an action (animation polish UI rule). */
 function ArmorGlow() {
-  const ref = useRef<Mesh>(null);
-  useFrame(({ clock }) => {
-    if (ref.current) {
-      (ref.current.material as MeshBasicMaterial).opacity = 0.32 + Math.sin(clock.elapsedTime * 3) * 0.12;
-    }
-  });
   return (
-    <mesh ref={ref} position={[0, 0, -0.004]}>
+    <mesh position={[0, 0, -0.004]}>
       <planeGeometry args={[HP_PLATE_W + 0.07, HP_PLATE_H + 0.07]} />
-      <meshBasicMaterial color={ARMOR_GLOW} transparent opacity={0.35} depthWrite={false} />
+      <meshBasicMaterial color={ARMOR_GLOW} transparent opacity={0.4} depthWrite={false} />
     </mesh>
   );
 }

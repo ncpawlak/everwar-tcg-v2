@@ -1,5 +1,4 @@
-import { useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useMemo } from 'react';
 import * as THREE from 'three';
 import { useGameStore } from '../state/useGameStore';
 import {
@@ -22,6 +21,8 @@ import type { Vec3 } from '../state/types';
  * in perspective (like a spotlight ring) rather than a flat screen border.
  *
  * Hidden until the first turn begins so it doesn't show during the opening deal.
+ * Solid, not pulsing: turn ownership is a state, and flashing is reserved for
+ * "you can act here" (animation polish UI rule).
  */
 
 /** Padding (world units) between the field's outermost cards and the frame. */
@@ -104,13 +105,6 @@ export function FieldTurnHighlight() {
 
   const geom = useMemo(() => makeFrameGeometry(playerRect.w, playerRect.h), [playerRect.w, playerRect.h]);
 
-  const matRef = useRef<THREE.MeshBasicMaterial>(null);
-  useFrame(({ clock }) => {
-    if (matRef.current) {
-      matRef.current.opacity = 0.66 + 0.24 * (0.5 + 0.5 * Math.sin(clock.elapsedTime * 2.4));
-    }
-  });
-
   if (phaseAnnounce === 0) return null;
 
   const opponent = activePlayer === 'opponent';
@@ -124,10 +118,9 @@ export function FieldTurnHighlight() {
       rotation={[-Math.PI / 2, 0, 0]}
     >
       <meshBasicMaterial
-        ref={matRef}
         color={color}
         transparent
-        opacity={0.85}
+        opacity={0.8}
         toneMapped={false}
         side={THREE.DoubleSide}
         depthWrite={false}
