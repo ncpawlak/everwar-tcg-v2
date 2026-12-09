@@ -1960,7 +1960,8 @@ describe('P8 combat triggers (S6, v3 wording)', () => {
       const store = createGameStore({
         ...base,
         phase: 'battle',
-        board: { ...base.board, A1: 'card-hero-57' }, // dmg 90
+        board: { ...base.board, A1: 'card-hero-57' },
+        cardsById: { ...base.cardsById, 'card-hero-57': { ...base.cardsById['card-hero-57'], dmg: 90 } },
         attackTargets: { A1: 'O1' },
         ...withOpponent(base, 'O1', { level: 3, hp: 300, armor: 0, armorBars: 0 }),
         currentHp: { 'opp-O1': 100 }, // under half but level 3 -> not eligible
