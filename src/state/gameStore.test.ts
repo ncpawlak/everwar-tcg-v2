@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS, HAND_TARGET_FLASH_MS, HAND_TARGET_TRAVEL_MS } from './gameStore';
+import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS, HAND_TARGET_FLASH_MS, HAND_TARGET_TRAVEL_MS, ABILITY_SHOWCASE_MS } from './gameStore';
 import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
 import { COALITION_DECK, createInitialState, DECK_SIZE } from './cardData';
 import type { GameState, Card, OppSlotId } from './types';
@@ -2251,8 +2251,12 @@ describe('P8 On-Set triggers (v3 wording)', () => {
       expect(['o-1', 'o-2', 'o-3']).toContain(s.opponentReplen[0]);
       expect(s.abilityShowcase).toMatchObject({ cardId: 'card-hero-16', abilityName: 'Supply Disruption' });
       expect(s.notice?.text).toMatch(/^Supply Disruption — .* sent to Replen$/);
-      // The taken CPU Hand card flashes in its fan spot, then glides to Replen.
-      expect(s.handTargets).toEqual([expect.objectContaining({ cardId: s.opponentReplen[0], side: 'opponent', to: 'replen', phase: 'flash', fromCount: 3 })]);
+      // Queued behind the showcase, the taken CPU Hand card then flashes in its
+      // fan spot, then glides to Replen — one beat at a time.
+      expect(s.handTargets).toEqual([expect.objectContaining({ cardId: s.opponentReplen[0], side: 'opponent', to: 'replen', phase: 'queued', fromCount: 3 })]);
+      vi.advanceTimersByTime(ABILITY_SHOWCASE_MS);
+      expect(store.getState().abilityShowcase).toBeNull();
+      expect(store.getState().handTargets?.[0]?.phase).toBe('flash');
       vi.advanceTimersByTime(HAND_TARGET_FLASH_MS);
       expect(store.getState().handTargets?.[0]?.phase).toBe('travel');
       vi.advanceTimersByTime(HAND_TARGET_TRAVEL_MS);

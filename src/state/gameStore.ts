@@ -1,5 +1,6 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Card, CardId, CardType, DeckId, DiceState, Difficulty, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
+import type { Card, CardId, CardType, DeckId, DiceState, Difficulty, FieldHold, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
+import { createFxQueue, type FxQueue } from './fxQueue';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createDeckState, createInitialState, OPENING_HAND_SIZE, otherDeck, PLAYABLE_DECKS } from './cardData';
 import { equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
@@ -374,6 +375,7 @@ export function createGameStore(
   initial: GameState = createInitialState(),
   options: GameStoreOptions = {},
 ): StoreApi<GameStore> {
+  const fxq = createFxQueue();
   const store = createStore<GameStore>((set, get) => {
     /** Current CPU speed-up factor while the opponent's turn runs, else 1. */
     const cpuPace = () =>
@@ -382,6 +384,11 @@ export function createGameStore(
     // opponent's auto-turn (phase steps, plays, dice, End dwell) runs
     // `cpuPace()`× faster. The player's own turn keeps its normal pacing.
     const setTimeout = (fn: () => void, ms = 0) => globalThis.setTimeout(fn, ms / cpuPace());
+    fxq.setPace(cpuPace);
+    /** Run one CPU effect step, holding its visuals for their own queued beat. */
+    const fxStep = (step: () => boolean | void) => fxq.capture(step);
+    /** After at least `ms`, once queued visuals have finished, run `fn`. */
+    const afterFx = (ms: number, fn: () => void) => setTimeout(() => fxq.whenIdle(fn), ms);
 
     /**
      * Start an animated shuffle. `gather` optionally folds other cards (a pile
@@ -524,8 +531,7 @@ export function createGameStore(
           const sc = scavengeDraws(get(), 'player');
           if (sc) {
             set({ notice: makeNotice(`Scavenge The Dead — draw ${sc.n}`) });
-            set({ abilityShowcase: { cardId: sc.heroId, abilityName: 'Scavenge The Dead' } });
-            scheduleShowcaseClear(sc.heroId);
+            playShowcase(sc.heroId, 'Scavenge The Dead');
             drawStaggered(sc.n);
           }
           set({ enemyDownThisTurn: 0 });
@@ -1544,11 +1550,11 @@ export function createGameStore(
           set((st) => overpowerPatch(st, 'opponent'));
           const runStep = (i: number) => {
             if (!oppActive() || get().winner) return;
-            if (i >= fx.length || fx[i]() === false) {
-              setTimeout(done, OPP_PLAY_GAP_MS);
+            if (i >= fx.length || fxStep(fx[i]) === false) {
+              afterFx(OPP_PLAY_GAP_MS, done);
               return;
             }
-            setTimeout(() => runStep(i + 1), OPP_EFFECT_STEP_MS);
+            afterFx(OPP_EFFECT_STEP_MS, () => runStep(i + 1));
           };
           setTimeout(() => runStep(0), OPP_PLAY_SHOWCASE_MS);
           return true;
@@ -1614,17 +1620,16 @@ export function createGameStore(
 
       /** Showcase a CPU Hero's ability, then run its steps one at a time. */
       const runOppAbility = (a: OppAbility, done: () => void) => {
-        set({ abilityShowcase: { cardId: a.cardId, abilityName: a.name } });
-        scheduleShowcaseClear(a.cardId);
+        playShowcase(a.cardId, a.name);
         const runStep = (i: number) => {
           if (get().winner) return;
-          if (i >= a.fx.length || a.fx[i]() === false) {
-            setTimeout(done, OPP_PLAY_GAP_MS);
+          if (i >= a.fx.length || fxStep(a.fx[i]) === false) {
+            afterFx(OPP_PLAY_GAP_MS, done);
             return;
           }
-          setTimeout(() => runStep(i + 1), OPP_EFFECT_STEP_MS);
+          afterFx(OPP_EFFECT_STEP_MS, () => runStep(i + 1));
         };
-        setTimeout(() => runStep(0), ABILITY_SHOWCASE_MS);
+        fxq.whenIdle(() => runStep(0));
       };
 
       /** Run abilities back to back, then any on-Set triggers they caused. */
@@ -1893,16 +1898,19 @@ export function createGameStore(
         }, OPP_PHASE_STEP_MS);
       };
 
-    /** Fire the centered amber-ripple showcase for a card, clearing it after its
-     *  window unless a newer showcase replaced it. */
-    const scheduleShowcaseClear = (cardId: CardId) => {
-      setTimeout(() => {
-        set((st) =>
-          st.abilityShowcase && st.abilityShowcase.cardId === cardId
-            ? { ...st, abilityShowcase: null }
-            : st,
-        );
-      }, ABILITY_SHOWCASE_MS);
+    /** Queue the centered amber-ripple showcase for a card's ability; it plays
+     *  once earlier effects finish and clears after its window. */
+    const playShowcase = (cardId: CardId, abilityName: string) => {
+      fxq.enqueue({
+        ms: ABILITY_SHOWCASE_MS,
+        start: () => set({ abilityShowcase: { cardId, abilityName } }),
+        end: () =>
+          set((st) =>
+            st.abilityShowcase && st.abilityShowcase.cardId === cardId
+              ? { ...st, abilityShowcase: null }
+              : st,
+          ),
+      });
     };
 
     /**
@@ -1914,34 +1922,25 @@ export function createGameStore(
       const s = get();
       const r = applyActivation(s, 'player', sourceId, ir, costIds, targetIds);
       if (!r.applied) return false;
-      set({ ...r.patch, abilityTargeting: null, ...(r.log ? { notice: makeNotice(`${ir.name}: ${r.log}`) } : {}) });
+      // Cost glide → source showcase → the effect's own visuals, one at a time.
+      if (r.movedCard) fxq.enqueue({ ms: ABILITY_COST_SEND_MS });
+      if (Object.values(r.patch.board ?? s.board).includes(sourceId)) playShowcase(sourceId, ir.name);
+      fxq.capture(() =>
+        set({ ...r.patch, abilityTargeting: null, ...(r.log ? { notice: makeNotice(`${ir.name}: ${r.log}`) } : {}) }),
+      );
       const sentReplen = (r.patch.replen ?? s.replen).filter((id) => !s.replen.includes(id) && !s.hand.includes(id) && !s.deck.includes(id));
       if (sentReplen.length) scheduleOnSentPrompt(sentReplen, 'replen');
       if (r.setHero) commitPlacement(r.setHero.cardId, 'A', r.setHero.slot as SlotId);
-      const showcase = () => {
-        if (!Object.values(get().board).includes(sourceId)) return;
-        set({ abilityShowcase: { cardId: sourceId, abilityName: ir.name } });
-        scheduleShowcaseClear(sourceId);
-      };
-      // Let a moved card's glide read before the source Hero's showcase pops.
-      if (r.movedCard) setTimeout(showcase, ABILITY_COST_SEND_MS);
-      else showcase();
       return true;
-    };
-
-    /** Fire a showcase for an On-Set ability that just resolved. */
-    const showOnSet = (cardId: CardId, abilityName: string) => {
-      set({ abilityShowcase: { cardId, abilityName } });
-      scheduleShowcaseClear(cardId);
     };
 
     /** Show an engine On-Set result for the player; false if nothing happened. */
     const applyPlayerOnSet = (r: OnSetResult, cardId: CardId, abilityName: string) => {
       if (r.notice) set({ notice: makeNotice(r.notice) });
       if (!r.applied) return false;
-      set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${abilityName} — ${r.log}`) } : {}) });
+      playShowcase(cardId, abilityName);
+      fxq.capture(() => set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${abilityName} — ${r.log}`) } : {}) }));
       if (r.draw) drawStaggered(r.draw);
-      showOnSet(cardId, abilityName);
       return true;
     };
 
@@ -1980,7 +1979,7 @@ export function createGameStore(
     /** Apply one engine step result for the player; false when the spell stops. */
     const applyPlayerStep = (r: StepResult, cardId: CardId) => {
       const text = r.log ? `${get().cardsById[cardId]?.name ?? 'Ability'} ${r.log}` : r.notice;
-      set({ ...r.patch, ...(text ? { notice: makeNotice(text) } : {}) });
+      fxq.capture(() => set({ ...r.patch, ...(text ? { notice: makeNotice(text) } : {}) }));
       if (r.sent) scheduleOnSentPrompt(r.sent.ids, r.sent.to);
       return !r.fizzle;
     };
@@ -2455,9 +2454,8 @@ export function createGameStore(
       const ir = parseAbility(card.abilities[p.abilityIndex]);
       if (ir.trigger === 'usedAsMaterial') {
         const r = applyMaterialTrigger(get(), 'player', { cardId: p.cardId, abilityIndex: p.abilityIndex, ir });
-        if (r.applied) set(r.patch);
-        set((st) => ({ ...st, abilityShowcase: { cardId: p.cardId, abilityName: ir.name } }));
-        scheduleShowcaseClear(p.cardId);
+        playShowcase(p.cardId, ir.name);
+        if (r.applied) fxq.capture(() => set(r.patch));
         return;
       }
       if (ir.trigger !== 'onSentToPile') return;
@@ -2465,8 +2463,7 @@ export function createGameStore(
         drawStaggered(ir.effect.count);
       }
       // Flash the card's activation showcase (it briefly pops from its pile).
-      set((st) => ({ ...st, abilityShowcase: { cardId: p.cardId, abilityName: ir.name } }));
-      scheduleShowcaseClear(p.cardId);
+      playShowcase(p.cardId, ir.name);
     },
 
     activatePileAbility: (cardId) => {
@@ -2498,8 +2495,7 @@ export function createGameStore(
         }
       }
       // Flash the activation showcase as the card travels back to the Hand.
-      set((st) => ({ ...st, abilityShowcase: { cardId, abilityName: hit.ir.name } }));
-      scheduleShowcaseClear(cardId);
+      playShowcase(cardId, hit.ir.name);
     },
 
     resolveCombatPrompt: (accept) => {
@@ -2703,7 +2699,10 @@ export function createGameStore(
     setAimPoint: (point) =>
       set((s) => (s.targeting ? { aimPoint: point } : s)),
 
-    reset: () => set(() => ({ ...get(), ...createInitialState() })),
+    reset: () => {
+      fxq.clear();
+      set(() => ({ ...get(), ...createInitialState(), handTargets: [], fieldHolds: [] }));
+    },
     };
   });
   trackFieldEntries(store);
@@ -2712,7 +2711,8 @@ export function createGameStore(
   trackWingman(store);
   trackUnnervingSurvival(store);
   trackUnconfirmedKill(store);
-  trackHandTargets(store);
+  trackHandTargets(store, fxq);
+  trackFieldHolds(store, fxq);
   return store;
 }
 
@@ -2727,8 +2727,7 @@ export const HAND_TARGET_TRAVEL_MS = 900;
  * cards that leave on the CPU's turn. The renderers hold each one in its old
  * fan spot with a pulsing ring, then let it glide to its pile.
  */
-function trackHandTargets(store: StoreApi<GameStore>) {
-  const later = (ms: number, fn: () => void) => setTimeout(fn, ms);
+function trackHandTargets(store: StoreApi<GameStore>, fxq: FxQueue) {
   store.subscribe((s, prev) => {
     const sides = [
       { side: 'opponent' as const, turn: 'player', hand: [s.opponentHand, prev.opponentHand], replen: s.opponentReplen, gy: s.opponentGraveyard },
@@ -2742,20 +2741,57 @@ function trackHandTargets(store: StoreApi<GameStore>) {
         const to = replen.includes(id) ? 'replen' : gy.includes(id) ? 'graveyard' : null;
         if (!to) return;
         const toIndex = (to === 'replen' ? replen : gy).indexOf(id);
-        added.push({ cardId: id, side, to, fromIndex, fromCount: before.length, toIndex, phase: 'flash' });
+        added.push({ cardId: id, side, to, fromIndex, fromCount: before.length, toIndex, phase: 'queued' });
       });
     }
     if (!added.length) return;
     const ids = new Set(added.map((t) => t.cardId));
+    const toPhase = (phase: HandTarget['phase']) => () =>
+      store.setState((st) => ({ handTargets: (st.handTargets ?? []).map((t) => (ids.has(t.cardId) ? { ...t, phase } : t)) }));
     store.setState((st) => ({ handTargets: [...(st.handTargets ?? []).filter((t) => !ids.has(t.cardId)), ...added] }));
-    later(HAND_TARGET_FLASH_MS, () =>
-      store.setState((st) => ({
-        handTargets: (st.handTargets ?? []).map((t) => (ids.has(t.cardId) && t.phase === 'flash' ? { ...t, phase: 'travel' } : t)),
-      })),
-    );
-    later(HAND_TARGET_FLASH_MS + HAND_TARGET_TRAVEL_MS, () =>
-      store.setState((st) => ({ handTargets: (st.handTargets ?? []).filter((t) => !ids.has(t.cardId)) })),
-    );
+    fxq.enqueue({ ms: HAND_TARGET_FLASH_MS, start: toPhase('flash') });
+    fxq.enqueue({
+      ms: HAND_TARGET_TRAVEL_MS,
+      start: toPhase('travel'),
+      end: () => store.setState((st) => ({ handTargets: (st.handTargets ?? []).filter((t) => !ids.has(t.cardId)) })),
+    });
+  });
+}
+
+/**
+ * Hold cards an ability moves off the field (destroyed, sent to Replen,
+ * returned to Hand) in their old slot until their queued beat, so they leave
+ * after the ability's showcase instead of during it. Cards removed together
+ * leave together. Only effects run under `fxq.capture` are held.
+ */
+function trackFieldHolds(store: StoreApi<GameStore>, fxq: FxQueue) {
+  store.subscribe((s, prev) => {
+    if (!fxq.capturing()) return;
+    const boards = [
+      { side: 'player' as const, now: [s.board], before: [prev.board] },
+      {
+        side: 'opponent' as const,
+        now: [s.opponentBoard, s.opponentBBoard, s.opponentCBoard],
+        before: [prev.opponentBoard, prev.opponentBBoard, prev.opponentCBoard],
+      },
+    ];
+    const added: FieldHold[] = [];
+    for (const { side, now, before } of boards) {
+      if (now.every((b, i) => b === before[i])) continue;
+      const still = new Set(now.flatMap((b) => Object.values(b as Record<string, CardId | null>)));
+      for (const b of before) {
+        for (const [slot, id] of Object.entries(b as Record<string, CardId | null>)) {
+          if (id && !still.has(id)) added.push({ cardId: id, side, slot });
+        }
+      }
+    }
+    if (!added.length) return;
+    const ids = new Set(added.map((h) => h.cardId));
+    store.setState((st) => ({ fieldHolds: [...(st.fieldHolds ?? []).filter((h) => !ids.has(h.cardId)), ...added] }));
+    fxq.enqueue({
+      ms: GRAVEYARD_TRAVEL_MS,
+      start: () => store.setState((st) => ({ fieldHolds: (st.fieldHolds ?? []).filter((h) => !ids.has(h.cardId)) })),
+    });
   });
 }
 

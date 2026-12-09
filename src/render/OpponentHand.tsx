@@ -95,17 +95,18 @@ function TakenCard({ target }: { target: HandTarget }) {
   const card = useGameStore((s) => s.opponentCards[target.cardId]);
   const fanPose = opponentHandPoses(target.fromCount)[target.fromIndex];
   const flashing = target.phase === 'flash';
+  const held = target.phase !== 'travel';
   const pilePose = target.to === 'replen' ? opponentReplenCardPose(target.toIndex) : opponentGraveyardCardPose(target.toIndex);
   return (
     <MotionCard
-      pose={flashing ? fanPose : pilePose}
+      pose={held ? fanPose : pilePose}
       from={fanPose}
-      config={flashing ? SPRING.snap : SPRING.draw}
-      scale={flashing ? 1.08 : BOARD_CARD_SCALE}
+      config={held ? SPRING.snap : SPRING.draw}
+      scale={flashing ? 1.08 : held ? 1 : BOARD_CARD_SCALE}
     >
-      {flashing || !card ? (
+      {held || !card ? (
         <>
-          <TargetedGlow />
+          {flashing && <TargetedGlow />}
           <CardBackMesh />
         </>
       ) : (

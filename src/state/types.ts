@@ -203,11 +203,8 @@ export interface SummonState {
   slotId: SlotId;
 }
 
-/**
- * A transient activated-ability showcase: the owning Hero pops to the center of
- * the field with an amber ripple to signal the ability fired, then springs back
- * to its slot. Purely visual; cleared after a short window.
- */
+/** A Hand card an enemy effect sent to a pile: it flashes in its old fan spot,
+ *  then glides to the pile. Purely visual. */
 export interface HandTarget {
   cardId: CardId;
   /** Whose Hand the card left. */
@@ -218,9 +215,23 @@ export interface HandTarget {
   fromCount: number;
   /** Index it lands at in the destination pile. */
   toIndex: number;
-  phase: 'flash' | 'travel';
+  /** `queued`: held in place waiting for its beat; `flash`: pulsing; `travel`: gliding to its pile. */
+  phase: 'queued' | 'flash' | 'travel';
 }
 
+/** A card an ability just moved off the field, drawn in its old slot until its
+ *  queued beat lets it travel to wherever it went. */
+export interface FieldHold {
+  cardId: CardId;
+  side: 'player' | 'opponent';
+  slot: string;
+}
+
+/**
+ * A transient activated-ability showcase: the owning Hero pops to the center of
+ * the field with an amber ripple to signal the ability fired, then springs back
+ * to its slot. Purely visual; cleared after a short window.
+ */
 export interface AbilityShowcase {
   cardId: CardId;
   abilityName: string;
@@ -430,6 +441,9 @@ export interface GameState {
   /** Hand cards an enemy effect just sent to a pile. Each flashes in its old
    *  Hand spot (`flash`), then glides to its pile (`travel`). Purely visual. */
   handTargets?: HandTarget[];
+  /** Cards an ability moved off the field, held in their slot until their
+   *  queued beat. Purely visual. */
+  fieldHolds?: FieldHold[];
   /** An activated ability mid-resolution awaiting cost/target selection, or null. */
   abilityTargeting: AbilityTargeting | null;
   /** A just-sent Hero's on-sent pile ability awaiting the player's yes/no

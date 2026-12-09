@@ -1,4 +1,4 @@
-import type { GameState, CardId, OppSlotId, Pose } from '../state/types';
+import type { GameState, CardId, OppSlotId, Pose, SlotId } from '../state/types';
 import type { SpringConfig } from '@react-spring/three';
 import { SLOT_IDS } from '../state/cardData';
 import { deckCardPose, deckSpreadPose, handCardPoses, slotCardPose, graveyardCardPose, replenCardPose, summonShowcasePose, SUMMON_SHOWCASE_SCALE, FAN_UP, opponentSlotCardPose, opponentBSlotCardPose, opponentCSlotCardPose, opponentGraveyardCardPose } from '../board/layout';
@@ -56,8 +56,8 @@ export function selectCardVisual(
   }
 
   // Hand card an enemy effect just took: hold it (raised a little) in its old
-  // fan spot while it flashes; once the flash ends it springs to its pile.
-  const taken = state.handTargets?.find((t) => t.cardId === cardId && t.side === 'player' && t.phase === 'flash');
+  // fan spot while it waits / flashes; then it springs to its pile.
+  const taken = state.handTargets?.find((t) => t.cardId === cardId && t.side === 'player' && t.phase !== 'travel');
   if (taken) {
     const pose = handCardPoses(taken.fromCount)[taken.fromIndex];
     return {
@@ -73,6 +73,18 @@ export function selectCardVisual(
       zone: 'hand',
       config: SPRING.hand,
       scale: 1,
+    };
+  }
+
+  // A card an ability just moved off the field waits in its slot for its beat.
+  const held = state.fieldHolds?.find((h) => h.cardId === cardId && h.side === 'player');
+  if (held) {
+    return {
+      pose: slotCardPose(held.slot as SlotId),
+      faceUp: true,
+      zone: 'board',
+      config: SPRING.snap,
+      scale: BOARD_CARD_SCALE,
     };
   }
 
@@ -180,6 +192,21 @@ export function selectOpponentCardVisual(
   // A CPU Hand card an effect just took is drawn by OpponentHand's flash/glide
   // until it lands, so it doesn't pop straight into the GY here.
   if (state.handTargets?.some((t) => t.cardId === cardId && t.side === 'opponent')) return null;
+  // A card an ability just moved off the field waits in its slot for its beat.
+  const held = state.fieldHolds?.find((h) => h.cardId === cardId && h.side === 'opponent');
+  if (held) {
+    const n = Number(held.slot.slice(-1));
+    return {
+      pose: held.slot.startsWith('OB')
+        ? opponentBSlotCardPose(n)
+        : held.slot.startsWith('OC')
+          ? opponentCSlotCardPose(n)
+          : opponentSlotCardPose(held.slot as OppSlotId),
+      zone: 'board',
+      config: SPRING.snap,
+      scale: BOARD_CARD_SCALE,
+    };
+  }
   for (const slot of OPP_SLOT_IDS) {
     if (state.opponentBoard[slot] === cardId) {
       return {
