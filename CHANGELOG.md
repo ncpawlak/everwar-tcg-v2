@@ -45,8 +45,15 @@
   - Continuous cards: Target Designation, Reinforcement Chopper (auto-resolve at End), Battlefield Scavenge (player taps ACTIVATE on the card once per turn — it flashes when usable; the CPU uses it at End); "Only 1" limit enforced.
   - Hero abilities: Holo-Target (turn-long ACC mark), Unconfirmed Kill (auto re-Set on first discard), Forward Intel (sequential deck-top reorder modal).
 - Parse-coverage ratchet lowered to 20 unimplemented lines.
+- **Dice tray** (`src/render/DiceTray.tsx`, `src/board/diceTray.ts`): a wooden, felt-floored tray now sits between the two fields.
+  - Attack d20s are thrown in from the attacker's side (your crimson dice from the right, the CPU's navy dice from the left), bounce and settle at a random spot in the attacker's column, with the rolled number facing up. They cast shadows, plus a contact shadow on Performance graphics.
+  - The opening coin flip happens in the tray: the coin rests, tosses up through several flips and lands gold (you) or red (CPU) side up, then disappears.
+  - CPU dice throws follow the CPU 1×/2×/3× speed. Reduced Motion skips the throw and toss and shows only the landed die or coin.
 
 #### Changed
+- The board's two fields are spaced further apart to make room for the dice tray, and the camera is reframed to fit.
+- The d20 that floated above an attacking card is removed; dice now roll only in the tray. HIT/MISS outcome popups stay on the card.
+- The coin flip no longer covers the board with a full-screen overlay; only a "Coin flip — who goes first?" / "You go first!" banner remains.
 - Reduced dice swing: a miss (roll above the ACC threshold) now deals **half damage** instead of 0, so attacks almost always chip in. Flat Armor still subtracts from miss damage.
   - An Armor Bar absorbs a miss completely and is **not** broken by it.
   - A natural 1 is now a **FUMBLE** (0 damage), replacing the old glancing half-damage roll. Crits and normal hits are unchanged.

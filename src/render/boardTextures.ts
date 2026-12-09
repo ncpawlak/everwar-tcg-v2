@@ -97,7 +97,7 @@ export function getSlotTexture(label: string, variant: SlotVariant): CanvasTextu
 }
 
 /** Playmat world size (x by z) — keep in sync with BoardView. */
-export const PLAYMAT_SIZE: [number, number] = [11.5, 10.2];
+export const PLAYMAT_SIZE: [number, number] = [11.5, 11.0];
 const MAT_W = 1840;
 const MAT_H = Math.round((MAT_W * PLAYMAT_SIZE[1]) / PLAYMAT_SIZE[0]);
 

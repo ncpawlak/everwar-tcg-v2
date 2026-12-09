@@ -4,7 +4,7 @@ import { SlotView } from './SlotView';
 import { CardEntity } from './CardEntity';
 import { AZoneStats } from './AZoneStats';
 import { SummonFx } from '../fx/SummonFx';
-import { ResolutionDice } from './ResolutionDice';
+import { DiceTray } from './DiceTray';
 import { OutcomePopups } from './OutcomePopups';
 import { DamagePopups } from './DamagePopups';
 import { CounterBadges } from './CounterBadges';
@@ -77,7 +77,7 @@ export function GameScene() {
       <AZoneStats />
       <SummonFx />
       <TargetingArrows />
-      <ResolutionDice />
+      <DiceTray />
       <OutcomePopups />
       <DamagePopups />
       <CounterBadges />
