@@ -356,6 +356,18 @@ export type SpellChoiceKind =
   | 'sendFromHand'
   | 'allyBuff';
 
+/** A CPU Deck reveal shown to the player. */
+export interface OpponentReveal {
+  sourceCardId: CardId;
+  abilityName: string;
+  cards: CardId[];
+  picked: CardId[];
+  /** Where the picked cards went ("its Hand", "Replen", "the field"). */
+  pickedTo: string;
+  /** Where the unpicked cards went, for the popup copy. */
+  rest: string;
+}
+
 /** What a spell remembers between its steps. */
 export interface SpellMemo {
   /** Card sent by a `sendOwnHero` step ("the same Allegiance"). */
@@ -444,6 +456,9 @@ export interface GameState {
   /** Cards an ability moved off the field, held in their slot until their
    *  queued beat. Purely visual. */
   fieldHolds?: FieldHold[];
+  /** Cards a CPU effect revealed off the top of its Deck, shown in a popup the
+   *  player closes before the CPU continues. `picked` are the ones it took. */
+  opponentReveal?: OpponentReveal | null;
   /** An activated ability mid-resolution awaiting cost/target selection, or null. */
   abilityTargeting: AbilityTargeting | null;
   /** A just-sent Hero's on-sent pile ability awaiting the player's yes/no

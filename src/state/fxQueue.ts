@@ -9,6 +9,8 @@ export interface FxBeat {
   ms: number;
   start?: () => void;
   end?: () => void;
+  /** Hold the queue until `release()` (e.g. a popup the player must close). */
+  gate?: boolean;
 }
 
 export interface FxQueue {
@@ -25,6 +27,8 @@ export interface FxQueue {
   setPace: (pace: () => number) => void;
   /** Drop everything queued (game reset). */
   clear: () => void;
+  /** End the gate beat currently holding the queue, if any. */
+  release: () => void;
 }
 
 export function createFxQueue(): FxQueue {
@@ -35,6 +39,7 @@ export function createFxQueue(): FxQueue {
   let depth = 0;
   let epoch = 0;
   let pace = () => 1;
+  let gateEnd: (() => void) | null = null;
 
   const drainIdle = () => {
     while (!playing && !groups.length && idle.length) idle.shift()!();
@@ -50,13 +55,21 @@ export function createFxQueue(): FxQueue {
     playing = true;
     const mine = epoch;
     for (const b of group) b.start?.();
-    const ms = Math.max(0, ...group.map((b) => b.ms)) / Math.max(1, pace());
-    setTimeout(() => {
+    const finish = () => {
       if (mine !== epoch) return;
       for (const b of group) b.end?.();
       playing = false;
       pump();
-    }, ms);
+    };
+    if (group.some((b) => b.gate)) {
+      gateEnd = () => {
+        gateEnd = null;
+        finish();
+      };
+      return;
+    }
+    const ms = Math.max(0, ...group.map((b) => b.ms)) / Math.max(1, pace());
+    setTimeout(finish, ms);
   };
 
   return {
@@ -92,6 +105,8 @@ export function createFxQueue(): FxQueue {
       deferred.length = 0;
       idle.length = 0;
       playing = false;
+      gateEnd = null;
     },
+    release: () => gateEnd?.(),
   };
 }

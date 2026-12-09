@@ -80,6 +80,10 @@ export const SUMMON_SHOWCASE_MS = 800;
  *  its On-Set abilities fire. */
 export const SET_LAND_MS = 500;
 
+/** One queued card move in an ability sequence (a draw, a Disturb, a paid
+ *  cost) — long enough for the card to land before the next one moves. */
+export const SEQ_BEAT_MS = 550;
+
 /** How long (ms) an activated ability is showcased (card pops to center with the
  *  amber ripple) before it springs back to its slot. */
 export const ABILITY_SHOWCASE_MS = 950;
@@ -260,6 +264,8 @@ export interface GameActions {
   /** Resolve the open `spellChoice` with the picked card and resume the spell. */
   /** Pick for the open spell choice; null declines an optional one. */
   resolveSpellChoice: (cardId: CardId | null) => void;
+  /** Close the CPU reveal popup and let the CPU's turn continue. */
+  closeOpponentReveal: () => void;
   /** Multi-target pick for an activated ability (Heavy Suppression: up to 2). */
   chooseAbilityTargets: (cardIds: CardId[]) => void;
   /** Answer the open optional counter-threshold prompt (Devil Dog Reinforcement). */
@@ -418,6 +424,11 @@ export function createGameStore(
         for (let i = 1; i < n; i++) {
           setTimeout(() => get().drawCard(), i * MULTI_DRAW_STAGGER_MS);
         }
+      };
+
+      /** Ability draws: each card is its own queued beat, after earlier effects. */
+      const queueDraws = (n: number) => {
+        for (let i = 0; i < n; i++) fxq.enqueue({ ms: SEQ_BEAT_MS, start: () => get().drawCard() });
       };
 
       /**
@@ -1522,14 +1533,28 @@ export function createGameStore(
           : [];
         let memo: SpellMemo = {};
         const steps = ir.steps.map((step): OppFx => () => {
+          const deckBefore = get().opponentDeck;
           let r = beginStep(get(), 'opponent', step, memo);
+          const isReveal = step.kind === 'reveal' || step.kind === 'revealHeroes';
+          const revealed = isReveal
+            ? r.choice?.revealed ?? deckBefore.filter((id) => !(r.patch.opponentDeck ?? deckBefore).includes(id))
+            : [];
+          const picked: CardId[] = [];
           for (;;) {
             memo = r.memo;
             set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${card.name} ${r.log}`) } : {}) });
-            if (r.fizzle) return false;
-            if (!r.choice) return;
-            r = finishStep(get(), 'opponent', step, cpuSpellPick(get(), 'opponent', r.choice, d, ir), memo);
+            if (r.fizzle) break;
+            if (!r.choice) break;
+            const pick = cpuSpellPick(get(), 'opponent', r.choice, d, ir);
+            if (pick && isReveal) picked.push(pick);
+            r = finishStep(get(), 'opponent', step, pick, memo);
           }
+          if (isReveal) {
+            const heroes = step.kind === 'revealHeroes';
+            const rest = heroes || step.restTo === 'graveyard' ? 'the GY' : 'Replen';
+            showOppReveal(cardId, card.name, revealed, picked, heroes ? 'Replen' : 'its Hand', rest);
+          }
+          if (r.fizzle) return false;
         });
         return [...pay, ...steps];
       };
@@ -1735,10 +1760,15 @@ export function createGameStore(
         const { sourceId, ir, costIds, targetIds } = plan;
         const name = s.opponentCards[sourceId]?.name ?? ir.name;
         return { cardId: sourceId, name: ir.name, fx: [() => {
+          const deckBefore = get().opponentDeck;
           const r = applyActivation(get(), 'opponent', sourceId, ir, costIds, targetIds);
           if (!r.applied) return false;
           set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${name} — ${ir.name}: ${r.log}`) } : {}) });
           if (r.setHero) oppPlaceHero(r.setHero.cardId, r.setHero.slot as OppSlotId);
+          if (ir.effect.kind === 'revealSetFromDeck') {
+            const revealed = deckBefore.slice(Math.max(0, deckBefore.length - ir.effect.count)).reverse();
+            showOppReveal(sourceId, ir.name, revealed, r.setHero ? [r.setHero.cardId] : [], 'the field', 'Replen');
+          }
         }] };
       };
 
@@ -1903,6 +1933,17 @@ export function createGameStore(
         }, OPP_PHASE_STEP_MS);
       };
 
+    /** Queue the CPU-reveal popup; the queue (and so the CPU) waits until the
+     *  player closes it. */
+    const showOppReveal = (sourceCardId: CardId, abilityName: string, cards: CardId[], picked: CardId[], pickedTo: string, rest: string) => {
+      if (!cards.length) return;
+      fxq.enqueue({
+        ms: 0,
+        gate: true,
+        start: () => set({ opponentReveal: { sourceCardId, abilityName, cards, picked, pickedTo, rest } }),
+      });
+    };
+
     /** Queue the centered amber-ripple showcase for a card's ability; it plays
      *  once earlier effects finish and clears after its window. */
     const playShowcase = (cardId: CardId, abilityName: string) => {
@@ -1945,7 +1986,7 @@ export function createGameStore(
       if (!r.applied) return false;
       playShowcase(cardId, abilityName);
       fxq.capture(() => set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${abilityName} — ${r.log}`) } : {}) }));
-      if (r.draw) drawStaggered(r.draw);
+      if (r.draw) queueDraws(r.draw);
       return true;
     };
 
@@ -1994,20 +2035,46 @@ export function createGameStore(
      *  `spellChoice`; `resolveSpellChoice` resumes at the next step. A failed
      *  condition / no legal target fizzles. */
     const runSpellSteps = (ir: SpellIR, cardId: CardId, from = 0, memo: SpellMemo = {}) => {
-      for (let i = from; i < ir.steps.length; i++) {
-        const step = ir.steps[i];
-        if (step.kind === 'draw') {
-          drawStaggered(step.count);
-          continue;
-        }
-        const r = beginStep(get(), 'player', step, memo);
-        if (!applyPlayerStep(r, cardId)) return;
-        memo = r.memo;
-        if (r.choice) {
-          set({ spellChoice: { sourceCardId: cardId, stepIndex: i, ...r.choice, memo } });
-          return;
-        }
-      }
+      // Each step resolves on its own queued beat against the live state, and
+      // each card it moves gets its own beat, so the sequence reads one by one.
+      const resolveAt = (i: number, memo: SpellMemo) =>
+        fxq.enqueue({
+          ms: 0,
+          start: () => {
+            if (i >= ir.steps.length || get().winner) return;
+            const step = ir.steps[i];
+            if (step.kind === 'draw') {
+              queueDraws(step.count);
+              resolveAt(i + 1, memo);
+              return;
+            }
+            const before = get();
+            const r = beginStep(before, 'player', step, memo);
+            const drawn = (r.patch.hand ?? before.hand).filter((id) => !before.hand.includes(id) && before.deck.includes(id));
+            // A multi-card tutor: pull the cards off the Deck one at a time first.
+            drawn.slice(0, -1).forEach((id, k) =>
+              fxq.enqueue({
+                ms: SEQ_BEAT_MS,
+                start: () => {
+                  const moved = drawn.slice(0, k + 1);
+                  set((st) => ({ deck: st.deck.filter((d) => !moved.includes(d)), hand: [...st.hand, id] }));
+                },
+              }),
+            );
+            fxq.enqueue({
+              ms: Object.keys(r.patch).length ? SEQ_BEAT_MS : 0,
+              start: () => {
+                if (!applyPlayerStep(r, cardId)) return;
+                if (r.choice) {
+                  set({ spellChoice: { sourceCardId: cardId, stepIndex: i, ...r.choice, memo: r.memo } });
+                  return;
+                }
+                resolveAt(i + 1, r.memo);
+              },
+            });
+          },
+        });
+      resolveAt(from, memo);
     };
 
     /** Cast a B-card spell: open the Hand-cost pick if it has one, else resolve.
@@ -2421,6 +2488,8 @@ export function createGameStore(
       if (sc.to === 'graveyard') set({ hand, graveyard: [...s.graveyard, pick], spellCost: null });
       else set({ hand, replen: [...s.replen, pick], spellCost: null });
       scheduleOnSentPrompt([pick], sc.to);
+      // The paid card lands in its pile before the spell's steps start.
+      fxq.enqueue({ ms: SEQ_BEAT_MS });
       if (ir) runSpellSteps(ir, sc.sourceCardId);
     },
 
@@ -2464,11 +2533,9 @@ export function createGameStore(
         return;
       }
       if (ir.trigger !== 'onSentToPile') return;
-      if (ir.effect.kind === 'draw') {
-        drawStaggered(ir.effect.count);
-      }
       // Flash the card's activation showcase (it briefly pops from its pile).
       playShowcase(p.cardId, ir.name);
+      if (ir.effect.kind === 'draw') queueDraws(ir.effect.count);
     },
 
     activatePileAbility: (cardId) => {
@@ -2706,7 +2773,13 @@ export function createGameStore(
 
     reset: () => {
       fxq.clear();
-      set(() => ({ ...get(), ...createInitialState(), handTargets: [], fieldHolds: [] }));
+      set(() => ({ ...get(), ...createInitialState(), handTargets: [], fieldHolds: [], opponentReveal: null }));
+    },
+
+    closeOpponentReveal: () => {
+      if (!get().opponentReveal) return;
+      set({ opponentReveal: null });
+      fxq.release();
     },
     };
   });

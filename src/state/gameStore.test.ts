@@ -1,6 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS, HAND_TARGET_FLASH_MS, HAND_TARGET_TRAVEL_MS, ABILITY_SHOWCASE_MS, SET_LAND_MS } from './gameStore';
-import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
+import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS, HAND_TARGET_FLASH_MS, HAND_TARGET_TRAVEL_MS, ABILITY_SHOWCASE_MS, SET_LAND_MS, SEQ_BEAT_MS } from './gameStore';
 import { COALITION_DECK, createInitialState, DECK_SIZE } from './cardData';
 import type { GameState, Card, OppSlotId } from './types';
 import { effectiveStats } from './combatStats';
@@ -1524,6 +1523,39 @@ describe('P7-S4 opponent AI (draw + summon)', () => {
       vi.useRealTimers();
     }
   });
+
+  it("shows the CPU's Deck reveal and holds its turn until the popup is closed", () => {
+    vi.useFakeTimers();
+    try {
+      const base = createInitialState();
+      const store = createGameStore({
+        ...base,
+        phase: 'battle',
+        activePlayer: 'player',
+        opponentHand: ['opp-deck-ability-1'],
+        opponentDeck: Array.from({ length: 10 }, (_, i) => `opp-deck-hero-${i + 2}`),
+        opponentBoard: { O1: null, O2: null, O3: null, O4: null },
+        opponentBBoard: { OB1: null, OB2: null, OB3: null, OB4: null },
+        opponentCBoard: { OC1: null, OC2: null, OC3: null, OC4: null },
+      });
+      store.getState().advancePhase();
+      vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS + 400 + END_PHASE_DWELL_MS + 20);
+      vi.advanceTimersByTime(OPP_PHASE_STEP_MS + OPP_PLAY_STEP_MS * 2 + OPP_PLAY_SHOWCASE_MS + 2000);
+      const rv = store.getState().opponentReveal;
+      expect(rv).toMatchObject({ sourceCardId: 'opp-deck-ability-1', pickedTo: 'its Hand', rest: 'Replen' });
+      expect(rv!.cards).toHaveLength(5);
+      const phase = store.getState().phase;
+      vi.advanceTimersByTime(60_000);
+      expect(store.getState().phase).toBe(phase);
+      expect(store.getState().activePlayer).toBe('opponent');
+      store.getState().closeOpponentReveal();
+      vi.advanceTimersByTime(60_000);
+      expect(store.getState().opponentReveal).toBeNull();
+      expect(store.getState().phase !== phase || store.getState().activePlayer !== 'opponent').toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 // TODO(ability-engine phase): the pile / combat-trigger blocks below still use
@@ -1869,9 +1901,12 @@ describe('pile abilities (on-sent prompts, in-pile activation)', () => {
 
     const before = store.getState().hand.length;
     store.getState().resolveAbilityPrompt(true);
-    expect(store.getState().hand.length).toBe(before + 1);
     expect(store.getState().abilityPrompt).toBeNull();
     expect(store.getState().abilityShowcase).toMatchObject({ cardId: 'card-hero-5' });
+    // The draw waits for the showcase beat.
+    expect(store.getState().hand.length).toBe(before);
+    vi.advanceTimersByTime(ABILITY_SHOWCASE_MS + SEQ_BEAT_MS);
+    expect(store.getState().hand.length).toBe(before + 1);
     vi.useRealTimers();
   });
 
@@ -2271,11 +2306,11 @@ describe('P8 On-Set triggers (v3 wording)', () => {
     try {
       const store = storeForSet('card-hero-51', 'replen', 1);
       store.getState().placePendingSummon('A1');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + MULTI_DRAW_STAGGER_MS * 2);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + ABILITY_SHOWCASE_MS + SEQ_BEAT_MS);
       expect(store.getState().hand).toHaveLength(1);
       const commit = storeForSet('card-hero-51', 'commit', 1);
       commit.getState().placePendingSummon('A1');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + MULTI_DRAW_STAGGER_MS * 2);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + ABILITY_SHOWCASE_MS + SEQ_BEAT_MS);
       expect(commit.getState().hand).toHaveLength(0);
     } finally {
       vi.useRealTimers();
@@ -2490,7 +2525,7 @@ describe('B-card spells', () => {
     const store = storeWithHand(['card-ability-20']);
     store.getState().beginDrag('card-ability-20');
     store.getState().dropCard('card-ability-20', 'B1');
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + MULTI_DRAW_STAGGER_MS * 2);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + ABILITY_SHOWCASE_MS + SEQ_BEAT_MS);
     expect(store.getState().hand).toHaveLength(2);
     vi.useRealTimers();
   });
@@ -2528,7 +2563,7 @@ describe('B-card spells', () => {
     expect(inBattle.getState().notice?.text).toMatch(/Main phase/);
     drop(inBattle, battle.id);
     expect(inBattle.getState().board.B1).toBe(battle.id);
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + MULTI_DRAW_STAGGER_MS * 2);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + ABILITY_SHOWCASE_MS + SEQ_BEAT_MS);
     expect(inBattle.getState().hand).toHaveLength(3); // Main card + 2 drawn
     vi.useRealTimers();
   });
@@ -2578,6 +2613,27 @@ describe('B-card spells', () => {
     vi.useRealTimers();
   });
 
+  it('Black Duffle Bag: each Weapon is drawn on its own beat, then the Disturb', () => {
+    vi.useFakeTimers();
+    const base = createInitialState();
+    const spell = Object.values(base.cardsById).find((c) => c.name === 'Black Duffle Bag')!.id;
+    const weapons = find((c) => c.type === 'C' && c.subType === 'Weapon').slice(0, 2);
+    const rest = base.deck.filter((id) => id !== spell && !weapons.includes(id) && base.cardsById[id].subType !== 'Weapon');
+    const deck = [...rest, ...weapons];
+    const store = createGameStore({ ...base, hand: [spell], deck, phase: 'main' });
+    cast(store, spell);
+    const counts = () => [store.getState().hand.length, store.getState().replen.length];
+    const seen: number[][] = [counts()];
+    for (let t = 0; t < 4000; t += 50) {
+      vi.advanceTimersByTime(50);
+      const c = counts();
+      if (c.join() !== seen[seen.length - 1].join()) seen.push(c);
+    }
+    expect(seen).toEqual([[1, 0], [2, 0], [2, 1]]);
+    expect([...store.getState().hand].sort()).toEqual([...weapons].sort());
+    vi.useRealTimers();
+  });
+
   it("Man Down!: can't be played without a Coalition loss last turn", () => {
     vi.useFakeTimers();
     const base = createInitialState();
@@ -2608,6 +2664,7 @@ describe('B-card spells', () => {
       playerHeroLosses: [{ cardId: fallen, turn: 2 }],
     });
     cast(store, spell);
+    vi.advanceTimersByTime(5000);
     const s = store.getState();
     expect(s.hand).toEqual([medic]);
     expect(s.replen).toHaveLength(1);
@@ -2630,8 +2687,10 @@ describe('B-card spells', () => {
       board: { ...base.board, A2: heavy },
     });
     cast(store, spell);
+    vi.advanceTimersByTime(5000);
     expect(store.getState().spellChoice).toMatchObject({ kind: 'equipAlly', options: [heavy] });
     store.getState().resolveSpellChoice(heavy);
+    vi.advanceTimersByTime(5000);
     const s = store.getState();
     expect(s.spellChoice).toBeNull();
     expect(s.board.C2).toBe(supp[0]);
@@ -2783,8 +2842,10 @@ describe('B-card spells', () => {
       cast(store, spell);
       expect(store.getState().spellChoice).toMatchObject({ kind: 'recoverSentLastTurn', options: [dictate], optional: true });
       store.getState().resolveSpellChoice(dictate);
+      vi.advanceTimersByTime(5000);
       expect(store.getState().spellChoice).toMatchObject({ kind: 'sendFromHand' });
       store.getState().resolveSpellChoice(zero);
+      vi.advanceTimersByTime(5000);
       const s = store.getState();
       expect(s.hand).toContain(dictate);
       expect(s.hand).not.toContain(zero);

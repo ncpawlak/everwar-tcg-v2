@@ -5,7 +5,7 @@ import { PointerControls } from '../input/PointerControls';
 import { InspectionPanel } from '../ui/InspectionPanel';
 import { PileSearchHost } from '../ui/PileSearchHost';
 import { TributeModal } from '../ui/TributeModal';
-import { AbilityTargetModal, OnSetChoiceModal, SpellChoiceModal, SpellCostModal } from '../ui/AbilityTargetModal';
+import { AbilityTargetModal, OnSetChoiceModal, OpponentRevealModal, SpellChoiceModal, SpellCostModal } from '../ui/AbilityTargetModal';
 import { AbilityPromptModal } from '../ui/AbilityPromptModal';
 import { CounterPromptModal } from '../ui/CounterPromptModal';
 import { CombatPromptModal } from '../ui/CombatPromptModal';
@@ -62,6 +62,7 @@ export function App() {
       <OnSetChoiceModal />
       <SpellCostModal />
       <SpellChoiceModal />
+      <OpponentRevealModal />
       <AbilityPromptModal />
       <CounterPromptModal />
       <CombatPromptModal />

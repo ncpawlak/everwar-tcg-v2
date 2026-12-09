@@ -324,6 +324,33 @@ export function SpellChoiceModal() {
   );
 }
 
+/**
+ * A CPU effect revealed cards off its Deck: show them all, the ones it took
+ * pulsing. The CPU's turn waits until the player closes this.
+ */
+export function OpponentRevealModal() {
+  const rv = useGameStore((s) => s.opponentReveal);
+  const opponentCards = useGameStore((s) => s.opponentCards);
+  const close = useGameStore((s) => s.closeOpponentReveal);
+  if (!rv) return null;
+  const cards = rv.cards.map((id) => opponentCards[id]).filter((c): c is Card => Boolean(c));
+  const names = rv.picked.map((id) => opponentCards[id]?.name).filter(Boolean);
+  const note = names.length
+    ? `CPU took ${names.join(', ')} (pulsing) to ${rv.pickedTo}; the rest go to ${rv.rest}.`
+    : `CPU took nothing; they all go to ${rv.rest}.`;
+  return (
+    <RevealStep
+      kicker="CPU Reveal"
+      title={`${opponentCards[rv.sourceCardId]?.name ?? 'CPU'} — ${rv.abilityName}`}
+      accent={TYPE_ACCENT.B}
+      cards={cards}
+      pickable={rv.picked}
+      note={note}
+      onContinue={close}
+    />
+  );
+}
+
 /** Zone lookup for the Hand / Field badge on each pick tile. */
 function useWhere() {
   const s = useGameStore((st) => st);
