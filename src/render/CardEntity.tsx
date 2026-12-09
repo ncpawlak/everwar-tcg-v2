@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { CardId, GameState, Pose } from '../state/types';
 import { perSnapshot, useGameStore } from '../state/useGameStore';
@@ -33,6 +33,10 @@ export function buriedInPile(pile: readonly CardId[], cardId: CardId): boolean {
  * only re-renders when ITS pose or flags change (not on every pointer move).
  */
 export function CardEntity({ cardId }: { cardId: CardId }) {
+  // Once a card has been in one of the player's zones it stays mounted, so a
+  // card an ability takes out of the Deck (held for its beat, or revealed in a
+  // popup) still flies from the Deck instead of popping into place.
+  const placed = useRef(false);
   const v = useGameStore(
     useShallow((state) => {
       const visual = selectCardVisual(state, cardId, state.hoveredCardId);
@@ -64,7 +68,10 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
         targeted: !!state.handTargets?.some((t) => t.cardId === cardId && t.side === 'player' && t.phase === 'flash'),
         // Catalog-only cards (cardsById holds the whole catalog for lookups) sit
         // in no zone; drawing them under the deck was pure wasted GPU work.
-        loose: visual.zone === 'deck' && !state.deck.includes(cardId),
+        loose:
+          visual.zone === 'deck' &&
+          !state.deck.includes(cardId) &&
+          !state.deckHolds?.some((h) => h.cardId === cardId && h.side === 'player'),
         ...handFlags(state, cardId),
       };
     }),
@@ -75,7 +82,8 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
     [v.px, v.py, v.pz, v.rx, v.ry, v.rz],
   );
 
-  if (v.loose) return null;
+  if (!v.loose) placed.current = true;
+  if (v.loose && !placed.current) return null;
   return (
     <MotionCard pose={pose} config={v.config} scale={v.scale} fxKey={playerFxKey(cardId)}>
       <HandTilt active={v.tilt}>

@@ -5,7 +5,7 @@ import { baseMissDmg } from '../state/diceRules';
 import { abilityLabel, equipmentLabel, equipmentStatLine } from '../state/abilities';
 import { activatedAbilityViews, continuousActivatableNow } from '../abilities/activated';
 import { parseAbilities } from '../abilities/parseAbility';
-import { collectAuras } from '../abilities/auras';
+import { collectLivePassives } from '../abilities/auras';
 import { opponentField, playerField } from '../state/combatStats';
 import { RARITY_COLOR, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
 import { cardFaceDataUrl } from '../cards/cardFaceTexture';
@@ -49,7 +49,7 @@ export function InspectionPanel() {
   // Passive auras this Hero is projecting right now (the same test as the board's blue glow).
   const liveAuras = useGameStore((s) =>
     shown && shown.type === 'A'
-      ? [...collectAuras(playerField(s)), ...collectAuras(opponentField(s))]
+      ? [...collectLivePassives(playerField(s)), ...collectLivePassives(opponentField(s))]
           .filter((a) => a.sourceId === shown.id)
           .map((a) => a.name)
           .join('|')
