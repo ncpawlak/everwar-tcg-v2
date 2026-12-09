@@ -1,7 +1,7 @@
 import type { GameState, CardId, OppSlotId, Pose, SlotId } from '../state/types';
 import type { SpringConfig } from '@react-spring/three';
 import { SLOT_IDS } from '../state/cardData';
-import { deckCardPose, deckSpreadPose, handCardPoses, slotCardPose, graveyardCardPose, replenCardPose, summonShowcasePose, SUMMON_SHOWCASE_SCALE, FAN_UP, opponentSlotCardPose, opponentBSlotCardPose, opponentCSlotCardPose, opponentGraveyardCardPose } from '../board/layout';
+import { deckCardPose, deckSpreadPose, handCardPoses, slotCardPose, graveyardCardPose, replenCardPose, summonShowcasePose, SUMMON_SHOWCASE_SCALE, FAN_UP, opponentSlotCardPose, opponentBSlotCardPose, opponentCSlotCardPose, opponentGraveyardCardPose, opponentReplenCardPose } from '../board/layout';
 import { BOARD_CARD_SCALE, CARD_HEIGHT, OPP_SLOT_IDS } from '../board/boardConfig';
 import { DRAG_LIFT, SPRING } from './motionConfig';
 
@@ -221,6 +221,16 @@ export function selectOpponentCardVisual(
   if (graveIndex >= 0) {
     return {
       pose: opponentGraveyardCardPose(graveIndex),
+      zone: 'graveyard',
+      config: SPRING.snap,
+      scale: BOARD_CARD_SCALE,
+    };
+  }
+  // CPU Replen stays visible until its End-phase shuffle.
+  const replenIndex = state.opponentReplen.indexOf(cardId);
+  if (replenIndex >= 0) {
+    return {
+      pose: opponentReplenCardPose(replenIndex),
       zone: 'graveyard',
       config: SPRING.snap,
       scale: BOARD_CARD_SCALE,

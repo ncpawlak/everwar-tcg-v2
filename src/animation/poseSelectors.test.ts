@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { selectCardVisual } from './poseSelectors';
+import { selectCardVisual, selectOpponentCardVisual } from './poseSelectors';
+import { opponentReplenCardPose } from '../board/layout';
 import { createInitialState } from '../state/cardData';
 import type { GameState } from '../state/types';
 
@@ -57,5 +58,12 @@ describe('P1-S06/S12 card visual selection', () => {
     expect(v.zone).toBe('board');
     expect(v.faceUp).toBe(true);
     expect(v.scale).toBeLessThan(1); // shrinks on the board
+  });
+
+  it('keeps CPU Replen cards on their pile until the shuffle', () => {
+    const s = createInitialState();
+    const id = s.opponentHand[0] ?? Object.keys(s.opponentCards)[0];
+    const inReplen: GameState = { ...s, opponentHand: s.opponentHand.filter((c) => c !== id), opponentReplen: [id] };
+    expect(selectOpponentCardVisual(inReplen, id)?.pose).toEqual(opponentReplenCardPose(0));
   });
 });

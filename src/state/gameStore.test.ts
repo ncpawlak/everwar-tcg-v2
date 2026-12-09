@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS, HAND_TARGET_FLASH_MS, HAND_TARGET_TRAVEL_MS, ABILITY_SHOWCASE_MS } from './gameStore';
+import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS, HAND_TARGET_FLASH_MS, HAND_TARGET_TRAVEL_MS, ABILITY_SHOWCASE_MS, SET_LAND_MS } from './gameStore';
 import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
 import { COALITION_DECK, createInitialState, DECK_SIZE } from './cardData';
 import type { GameState, Card, OppSlotId } from './types';
@@ -145,7 +145,7 @@ describe('P2-S02/S08 game store actions', () => {
     expect(store.getState().board.A2).toBe('card-hero-6');
     expect(store.getState().summon).toEqual({ cardId: 'card-hero-6', slotId: 'A2' });
 
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
     expect(store.getState().summon).toBeNull();
     vi.useRealTimers();
   });
@@ -2244,7 +2244,7 @@ describe('P8 On-Set triggers (v3 wording)', () => {
         opponentReplen: [],
       });
       store.getState().autoPlaceCard('card-hero-16');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
       const s = store.getState();
       expect(s.opponentHand).toHaveLength(2);
       expect(s.opponentReplen).toHaveLength(1);
@@ -2271,11 +2271,11 @@ describe('P8 On-Set triggers (v3 wording)', () => {
     try {
       const store = storeForSet('card-hero-51', 'replen', 1);
       store.getState().placePendingSummon('A1');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + MULTI_DRAW_STAGGER_MS * 2);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + MULTI_DRAW_STAGGER_MS * 2);
       expect(store.getState().hand).toHaveLength(1);
       const commit = storeForSet('card-hero-51', 'commit', 1);
       commit.getState().placePendingSummon('A1');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + MULTI_DRAW_STAGGER_MS * 2);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + MULTI_DRAW_STAGGER_MS * 2);
       expect(commit.getState().hand).toHaveLength(0);
     } finally {
       vi.useRealTimers();
@@ -2288,7 +2288,7 @@ describe('P8 On-Set triggers (v3 wording)', () => {
       const deck = ['card-hero-6', 'card-equipment-11', 'card-hero-7', 'card-equipment-7'];
       const store = storeForSet('card-hero-52', 'replen', 1, { deck });
       store.getState().placePendingSummon('A2');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
       const s = store.getState();
       // Topmost Weapon is Headhunter (card-equipment-7 Tankwalker is not a Weapon).
       expect(s.board.C2).toBe('card-equipment-11');
@@ -2307,7 +2307,7 @@ describe('P8 On-Set triggers (v3 wording)', () => {
       const deck = ['card-equipment-11'];
       const store = storeForSet('card-hero-52', 'replen', 1, { deck, board: { ...base.board, C2: 'card-equipment-16' } });
       store.getState().placePendingSummon('A2');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
       expect(store.getState().board.C2).toBe('card-equipment-16');
       expect(store.getState().deck).toEqual(['card-equipment-11']);
     } finally {
@@ -2327,7 +2327,7 @@ describe('P8 On-Set triggers (v3 wording)', () => {
         opponentCards: { ...o1.opponentCards, ...o2.opponentCards, ...o3.opponentCards },
       });
       store.getState().placePendingSummon('A1');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
       const s = store.getState();
       expect(s.opponentBoard.O1).toBeNull();
       expect(s.opponentBoard.O2).toBeNull(); // no material cap any more
@@ -2343,7 +2343,7 @@ describe('P8 On-Set triggers (v3 wording)', () => {
     try {
       const store = storeForSet('card-hero-58', 'commit', 2, { graveyard: ['card-hero-6', 'card-ability-1'] });
       store.getState().placePendingSummon('A1');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
       expect(store.getState().onSetChoice).toMatchObject({ sourceCardId: 'card-hero-58', options: ['card-ability-1'] });
       store.getState().resolveOnSetChoice('card-ability-1');
       const s = store.getState();
@@ -2369,7 +2369,7 @@ describe('P8 On-Set triggers (v3 wording)', () => {
       };
       const store = storeForSet('card-hero-46', 'replen', 1, extra);
       store.getState().placePendingSummon('A1');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
       expect(store.getState().onSetChoice?.options).toEqual(['opp-eq']);
       store.getState().resolveOnSetChoice('opp-eq');
       expect(store.getState().opponentCBoard.OC1).toBeNull();
@@ -2377,7 +2377,7 @@ describe('P8 On-Set triggers (v3 wording)', () => {
 
       const skip = storeForSet('card-hero-46', 'replen', 1, extra);
       skip.getState().placePendingSummon('A1');
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
       skip.getState().resolveOnSetChoice(null);
       expect(skip.getState().onSetChoice).toBeNull();
       expect(skip.getState().opponentCBoard.OC1).toBe('opp-eq');
@@ -2435,7 +2435,7 @@ describe('set permissions in the store', () => {
     store.getState().dropCard(king, 'A3');
     store.getState().confirmTributeSummon(['A1', 'A2']);
     store.getState().placePendingSummon('A3');
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
     expect(store.getState().abilityPrompt).toMatchObject({ cardId: hack, abilityName: 'Shadow Hack' });
     const oppDeck = store.getState().opponentDeck;
     store.getState().resolveAbilityPrompt(true);
@@ -2460,7 +2460,7 @@ describe('B-card spells', () => {
     const store = createGameStore({ ...base, hand: [spell, fodder], deck, phase: 'main' });
     store.getState().beginDrag(spell);
     store.getState().dropCard(spell, 'B1');
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
     expect(store.getState().spellCost).toMatchObject({ sourceCardId: spell, to: 'graveyard', options: [fodder] });
     store.getState().resolveSpellCost(fodder);
     vi.advanceTimersByTime(5000);
@@ -2478,7 +2478,7 @@ describe('B-card spells', () => {
     const store = storeWithHand(['card-ability-8']);
     store.getState().beginDrag('card-ability-8');
     store.getState().dropCard('card-ability-8', 'B1');
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
     expect(store.getState().spellCost).toBeNull();
     expect(store.getState().hand).toEqual(['card-ability-8']);
     expect(store.getState().board.B1).toBeNull();
@@ -2490,7 +2490,7 @@ describe('B-card spells', () => {
     const store = storeWithHand(['card-ability-20']);
     store.getState().beginDrag('card-ability-20');
     store.getState().dropCard('card-ability-20', 'B1');
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + MULTI_DRAW_STAGGER_MS * 2);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + MULTI_DRAW_STAGGER_MS * 2);
     expect(store.getState().hand).toHaveLength(2);
     vi.useRealTimers();
   });
@@ -2528,7 +2528,7 @@ describe('B-card spells', () => {
     expect(inBattle.getState().notice?.text).toMatch(/Main phase/);
     drop(inBattle, battle.id);
     expect(inBattle.getState().board.B1).toBe(battle.id);
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + MULTI_DRAW_STAGGER_MS * 2);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS + MULTI_DRAW_STAGGER_MS * 2);
     expect(inBattle.getState().hand).toHaveLength(3); // Main card + 2 drawn
     vi.useRealTimers();
   });
@@ -2536,7 +2536,7 @@ describe('B-card spells', () => {
   const cast = (store: ReturnType<typeof createGameStore>, spell: string) => {
     store.getState().beginDrag(spell);
     store.getState().dropCard(spell, 'B1');
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
   };
   const find = (pred: (c: Card) => boolean) => {
     const base = createInitialState();
@@ -2821,7 +2821,7 @@ describe('tribute materials Set this turn', () => {
     });
     store.getState().beginDrag('card-hero-1');
     store.getState().dropCard('card-hero-1', 'A1');
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
     expect(store.getState().heroSetTurn['card-hero-1']).toBe(3);
     // 1 + 2 = 3, but the Lv1 was Set this turn → no legal materials.
     store.getState().beginDrag('card-hero-40');
@@ -2962,7 +2962,7 @@ describe('Counters', () => {
     expect(store.getState().activePlayer).toBe('player'); // hand-off waits on the prompt
     const deckBefore = store.getState().deck;
     store.getState().resolveCounterPrompt(true);
-    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+    vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
     const s = store.getState();
     expect(s.replen).toContain(RIFLEMAN);
     const special = s.cardsById[s.board.A1!];
@@ -2988,7 +2988,7 @@ describe('Counters', () => {
       vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS + 400);
       expect(store.getState().counterPrompt?.cardId).toBe(rifles[0]);
       store.getState().resolveCounterPrompt(true);
-      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS);
+      vi.advanceTimersByTime(SUMMON_SHOWCASE_MS + SET_LAND_MS);
       const s = store.getState();
       expect(s.board.A1).toBe(specials[0]);
       expect(s.counterPrompt).toBeNull();

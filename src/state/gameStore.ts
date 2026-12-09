@@ -76,6 +76,10 @@ export const SHUFFLE_SPREAD_MS = 300;
  * down into its slot. */
 export const SUMMON_SHOWCASE_MS = 800;
 
+/** After the showcase, how long (ms) a Set Hero gets to land in its slot before
+ *  its On-Set abilities fire. */
+export const SET_LAND_MS = 500;
+
 /** How long (ms) an activated ability is showcased (card pops to center with the
  *  amber ripple) before it springs back to its slot. */
 export const ABILITY_SHOWCASE_MS = 950;
@@ -480,7 +484,8 @@ export function createGameStore(
           const spell = cardType === 'B' ? parseSpell(get().cardsById[cardId]?.effect) : null;
           if (spell) castSpell(cardId, spell);
           else if (ability) enactOnSetAbility(ability);
-          if (cardType === 'A') runOnSetTriggers(cardId, slotId, setInfo);
+          // Let the Hero land in its slot before its On-Set abilities fire.
+          if (cardType === 'A') setTimeout(() => runOnSetTriggers(cardId, slotId, setInfo), SET_LAND_MS);
         }, SUMMON_SHOWCASE_MS);
       };
 
