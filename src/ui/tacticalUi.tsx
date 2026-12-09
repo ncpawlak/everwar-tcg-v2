@@ -1,5 +1,6 @@
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import type { Card } from '../state/types';
+import { baseMissDmg } from '../state/diceRules';
 import { cardFaceDataUrl } from '../cards/cardFaceTexture';
 import { FONT_STACK, FRAME, RARITY_COLOR, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
 import { FLASH_CSS_KEY_PEAK, FLASH_PERIOD_MS, flashCssDelay } from '../fx/flash';
@@ -243,7 +244,7 @@ function FallbackFace({ card }: { card: Card }) {
       <span style={FALLBACK_NAME_STYLE}>{card.name}</span>
       {card.type === 'A' && (
         <span style={FALLBACK_FOOT_STYLE}>
-          <span>{card.dmg}</span>
+          <span>{`${card.dmg ?? 0}/${baseMissDmg(card)}`}</span>
           <span>{card.acc}</span>
         </span>
       )}

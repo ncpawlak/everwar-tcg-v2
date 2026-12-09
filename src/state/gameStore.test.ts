@@ -1207,7 +1207,7 @@ describe('P4 turn / phase mechanics', () => {
 
   it.each([
     // [label, roll, opponent bars, expected HP, expected bars]
-    ['a miss chips half DMG through flat armor', 15, 0, 300 - (35 - 20), 0],
+    ['a miss chips Miss DMG through flat armor', 15, 0, 300 - (30 - 20), 0],
     ['a miss is soaked by an Armor Bar that stays intact', 15, 1, 300, 1],
     ['a fumble (roll 1) deals nothing', 1, 0, 300, 0],
   ] as const)('%s', (_label, roll, armorBars, hp, bars) => {
@@ -1222,7 +1222,7 @@ describe('P4 turn / phase mechanics', () => {
         attackTargets: { A1: 'O1' },
         cardsById: {
           ...base.cardsById,
-          'card-hero-6': { ...base.cardsById['card-hero-6'], dmg: 70, acc: 70 },
+          'card-hero-6': { ...base.cardsById['card-hero-6'], dmg: 70, missDmg: 30, acc: 70 },
         },
         ...withOpponent(base, 'O1', { hp: 300, armor: 20, armorBars }),
       });

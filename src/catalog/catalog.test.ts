@@ -56,6 +56,14 @@ describe('validateCard', () => {
     expect(Object.keys(errors).sort()).toEqual(['allegiance', 'commander', 'hp', 'level', 'name']);
   });
 
+  it('requires Miss DMG in tens, at least 0 and at most DMG', () => {
+    expect(hero().missDmg).toBe(20);
+    expect(validateCard(hero({ dmg: 50, missDmg: 50 }), [])).toEqual({});
+    expect(validateCard(hero({ missDmg: 25 }), []).missDmg).toMatch(/multiple of 10/);
+    expect(validateCard(hero({ missDmg: -10 }), []).missDmg).toMatch(/multiple of 10/);
+    expect(validateCard(hero({ dmg: 50, missDmg: 60 }), []).missDmg).toMatch(/more than DMG/);
+  });
+
   it('requires a unique name (case-insensitive)', () => {
     expect(validateCard(hero({ name: 'gladiator' }), ['Gladiator']).name).toMatch(/already exists/);
   });
@@ -132,6 +140,12 @@ describe('parseCardStore', () => {
     expect(parsed.custom).toEqual([good]);
     expect(Object.keys(parsed.overrides)).toEqual([glad.id]);
     expect(parsed.removed).toEqual(['builtin:hero:gladiator']);
+  });
+
+  it('gives older saved Heroes without Miss DMG the rounded default', () => {
+    const stored = { ...upsertCard(emptyStore(), hero({ name: 'Old', dmg: 90 })).custom[0], missDmg: undefined };
+    const parsed = parseCardStore({ version: 1, custom: [stored], overrides: {}, removed: [] });
+    expect((parsed.custom[0] as HeroCard).missDmg).toBe(40);
   });
 
   it('rejects non-stores', () => {

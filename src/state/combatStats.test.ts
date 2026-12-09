@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { effectiveStats, linkedCSlot, heroArmor, heroMaxBars, heroBars, unarmedReduction } from './combatStats';
+import { effectiveStats, linkedCSlot, heroArmor, heroMaxBars, heroBars, missLine, unarmedReduction } from './combatStats';
 import { createInitialState } from './cardData';
 import type { GameState, Card } from './types';
 
@@ -26,6 +26,17 @@ describe('combatStats', () => {
     const eff = effectiveStats(state, 'A1');
     const e = equip.equipStats ?? {};
     expect([eff.hp.delta, eff.dmg.delta, eff.acc.delta]).toEqual([e.hp ?? 0, e.dmg ?? 0, e.acc ?? 0]);
+  });
+
+  it('DMG modifiers apply in full to Miss DMG, floored at 0', () => {
+    const c = { dmg: 80, missDmg: 30 } as Card;
+    expect(missLine(c, { value: 100, delta: 20 })).toEqual({ value: 50, delta: 20 });
+    expect(missLine(c, { value: 40, delta: -40 })).toEqual({ value: 0, delta: -30 });
+    expect(missLine({ dmg: 90 } as Card, { value: 90, delta: 0 })).toEqual({ value: 40, delta: 0 });
+    const base = createInitialState();
+    const state: GameState = { ...base, board: { ...base.board, A1: 'card-hero-6', C1: 'card-equipment-1' } };
+    const eff = effectiveStats(state, 'A1');
+    expect(eff.missDmg.delta).toBe(eff.dmg.delta);
   });
 
   it('Equipment armor / bars / Medic HP / Tankwalker reduction', () => {

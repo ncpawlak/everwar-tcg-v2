@@ -14,6 +14,19 @@ import {
   ZERO_HOUR_DECK,
 } from './cardData';
 
+describe('Miss DMG', () => {
+  it('every Hero has a Miss DMG in tens between 0 and its DMG', () => {
+    const heroes = Object.values(buildCatalog((word, n) => `m-${word}-${n}`)).filter((c) => c.type === 'A');
+    expect(heroes.length).toBeGreaterThan(0);
+    for (const h of heroes) {
+      const miss = h.missDmg ?? -1;
+      expect(miss % 10, h.name).toBe(0);
+      expect(miss, h.name).toBeGreaterThanOrEqual(0);
+      expect(miss, h.name).toBeLessThanOrEqual(h.dmg ?? 0);
+    }
+  });
+});
+
 describe('decklist construction rules', () => {
   const catalog = buildCatalog((word, n) => `t-${word}-${n}`);
 

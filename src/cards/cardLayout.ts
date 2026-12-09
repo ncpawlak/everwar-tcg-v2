@@ -1,5 +1,6 @@
 import type { Card } from '../state/types';
 import { equipmentLabel } from '../state/abilities';
+import { baseMissDmg } from '../state/diceRules';
 import { STAT_COLOR, TYPE_LABEL } from './cardTheme';
 
 /**
@@ -44,7 +45,7 @@ export function statBadges(card: Card): StatBadge[] {
   if (card.type === 'A') {
     const out: StatBadge[] = [
       { key: 'hp', label: 'HP', value: String(card.hp ?? 0), color: STAT_COLOR.hp },
-      { key: 'dmg', label: 'DMG', value: String(card.dmg ?? 0), color: STAT_COLOR.dmg },
+      { key: 'dmg', label: 'DMG', value: `${card.dmg ?? 0}/${baseMissDmg(card)}`, color: STAT_COLOR.dmg },
       { key: 'acc', label: 'ACC', value: String(card.acc ?? 0), color: STAT_COLOR.acc },
     ];
     if ((card.armor ?? 0) > 0) {

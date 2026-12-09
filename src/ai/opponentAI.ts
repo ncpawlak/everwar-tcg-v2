@@ -1,4 +1,5 @@
-import type { Card, CardId, Difficulty, GameState, OppCSlotId, OppSlotId, SlotId } from '../state/types';
+import type { Card, CardId, Difficulty, GameState, OppCSlotId, OppSlotId, RollOutcome, SlotId } from '../state/types';
+import { defaultMissDmg, expectedDamage, outcomeDamage, outcomeOdds } from '../state/diceRules';
 import { requiresTribute, setThisTurn, tributeSetKind } from '../board/slotRules';
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
@@ -128,9 +129,11 @@ export function planEquip(s: GameState, difficulty: Difficulty): EquipPlan | nul
 }
 
 export interface AttackInputs {
-  /** CPU attackers with their effective DMG; damageBonus rewards a hit that
-   *  inflicts HP damage (a Zero Guide counter one hit from its payoff). */
-  attackers: { slot: OppSlotId; dmg: number; damageBonus?: number }[];
+  /** CPU attackers with their effective DMG, Miss DMG and ACC (special = the
+   *  Special Hero exact-ACC crit). Without cc an attacker is scored as if it
+   *  always hits for DMG. damageBonus rewards a hit that inflicts HP damage (a
+   *  Zero Guide counter one hit from its payoff). */
+  attackers: { slot: OppSlotId; dmg: number; missDmg?: number; acc?: number; special?: boolean; damageBonus?: number }[];
   /** Targetable player Heroes with live HP, Armor Bars and level. */
   targets: { slot: SlotId; hp: number; bars: number; level: number }[];
   forced: SlotId | null;
@@ -141,10 +144,11 @@ export interface AttackInputs {
 /**
  * Assign each CPU attacker a player Hero.
  * - Easy: same column, else random (the original behaviour).
- * - Normal: a Hero it can finish this hit, else the lowest-HP Hero.
- * - Hard: focus fire — strongest hitters first, each picks the best kill
- *   (weighted by the level's points), tracking the HP/bars earlier attackers
- *   already removed.
+ * - Normal: the Hero it's most likely to finish this roll, else the lowest-HP Hero.
+ * - Hard: focus fire — highest expected damage first, each picks the best kill
+ *   chance (weighted by the level's points), tracking the HP/bars earlier
+ *   attackers are expected to remove.
+ * Kill chance counts every d20 outcome (a Miss DMG roll can finish a target too).
  */
 export function planAttacks(inp: AttackInputs): Partial<Record<OppSlotId, SlotId>> {
   const out: Partial<Record<OppSlotId, SlotId>> = {};
@@ -164,18 +168,23 @@ export function planAttacks(inp: AttackInputs): Partial<Record<OppSlotId, SlotId
     return out;
   }
   const live = inp.targets.map((t) => ({ ...t }));
-  const order = inp.difficulty === 'hard' ? [...inp.attackers].sort((a, b) => b.dmg - a.dmg) : inp.attackers;
+  const profiles = new Map(inp.attackers.map((a) => [a, attackProfile(a)]));
+  const order =
+    inp.difficulty === 'hard'
+      ? [...inp.attackers].sort((a, b) => profiles.get(b)!.expected - profiles.get(a)!.expected)
+      : inp.attackers;
   for (const a of order) {
+    const prof = profiles.get(a)!;
     const alive = live.filter((t) => t.hp > 0);
     const pool = alive.length ? alive : live;
     let pick = pool[0];
     let bestScore = -Infinity;
     for (const t of pool) {
-      const kills = t.bars === 0 && a.dmg >= t.hp;
+      const kill = t.bars === 0 ? prof.killChance(t.hp) : 0;
       const score =
         inp.difficulty === 'hard'
-          ? (kills ? 1000 + t.level * 100 : 0) - (t.bars > 0 ? 50 : 0) - t.hp + t.level * 5
-          : (kills ? 1000 : 0) - t.hp - (t.bars > 0 ? 50 : 0);
+          ? kill * (1000 + t.level * 100) - (t.bars > 0 ? 50 : 0) - t.hp + t.level * 5
+          : kill * 1000 - t.hp - (t.bars > 0 ? 50 : 0);
       const withBonus = score + (t.bars === 0 ? (a.damageBonus ?? 0) : 0);
       if (withBonus > bestScore) {
         bestScore = withBonus;
@@ -184,7 +193,20 @@ export function planAttacks(inp: AttackInputs): Partial<Record<OppSlotId, SlotId
     }
     out[a.slot] = pick.slot;
     if (pick.bars > 0) pick.bars -= 1;
-    else pick.hp -= a.dmg;
+    else pick.hp -= prof.expected;
   }
   return out;
+}
+
+/** An attacker's average damage and its chance to deal at least hp in one roll. */
+function attackProfile(a: AttackInputs['attackers'][number]): { expected: number; killChance: (hp: number) => number } {
+  if (a.acc === undefined) return { expected: a.dmg, killChance: (hp) => (a.dmg >= hp ? 1 : 0) };
+  const acc = a.acc;
+  const miss = a.missDmg ?? defaultMissDmg(a.dmg);
+  const odds = outcomeOdds(acc, a.special);
+  const outcomes = Object.keys(odds) as RollOutcome[];
+  return {
+    expected: expectedDamage(a.dmg, miss, acc, a.special),
+    killChance: (hp) => outcomes.reduce((p, o) => p + (outcomeDamage(o, a.dmg, miss) >= hp ? odds[o] : 0), 0),
+  };
 }

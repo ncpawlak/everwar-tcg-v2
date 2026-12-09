@@ -6,6 +6,7 @@ const STAT_LABELS = [
   ['level', 'LVL'],
   ['hp', 'HP'],
   ['dmg', 'DMG'],
+  ['missDmg', 'MISS'],
   ['acc', 'ACC'],
   ['armorBars', 'BARS'],
   ['armor', 'ARMOR'],

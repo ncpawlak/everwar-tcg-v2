@@ -140,8 +140,11 @@ export interface Card {
    * slice. */
   abilities?: string[];
   /** Damage dealt on a normal hit (base-10). Only A (Vanguard) cards carry
-   * combat stats. Scaled by the Resolution roll (fumble ×0, miss ×0.5, crit ×2). */
+   * combat stats. A crit deals 2 × DMG; a fumble deals 0. */
   dmg?: number;
+  /** Damage dealt on a miss (multiple of 10, 0..DMG). Absent = half DMG rounded
+   * down to a multiple of 10 (see `defaultMissDmg`). Only A cards. */
+  missDmg?: number;
   /** Accuracy (base-10, ≤200). Only A (Vanguard) cards carry combat stats.
    * Sets the hit/miss thresholds on the d20 (threshold = acc / 10). */
   acc?: number;
@@ -379,7 +382,7 @@ export interface RollResult {
   /** The d20 face (1-20). */
   roll: number;
   outcome: RollOutcome;
-  /** Damage this roll deals (DMG scaled by the outcome; half on a miss, 0 on a fumble). */
+  /** Damage this roll deals (0 on a fumble, Miss DMG on a miss, DMG on a hit, 2 × DMG on a crit). */
   damage: number;
 }
 

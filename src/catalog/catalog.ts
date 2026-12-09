@@ -1,4 +1,5 @@
 import { ABILITY_LIBRARY, EQUIPMENT_LIBRARY, HERO_LIBRARY } from '../state/cardData';
+import { defaultMissDmg } from '../state/diceRules';
 import type { EquipStats } from '../state/types';
 
 /**
@@ -27,6 +28,8 @@ export interface HeroCard {
   level: number;
   hp: number;
   dmg: number;
+  /** Damage on a miss (multiple of 10, 0..DMG). */
+  missDmg: number;
   acc: number;
   armorBars: number;
   armor: number;
@@ -122,6 +125,7 @@ export function builtinCards(): CatalogCard[] {
     level: h.level,
     hp: h.hp,
     dmg: h.dmg,
+    missDmg: h.missDmg ?? defaultMissDmg(h.dmg),
     acc: h.acc,
     armorBars: h.armorBars,
     armor: h.armor,
@@ -172,7 +176,7 @@ export function blankCard(kind: CardKind): CatalogCard {
     case 'hero':
       return {
         id: '', kind, name: '', subType: '', allegiance: '', species: SPECIES_DEFAULT, level: 1,
-        hp: 100, dmg: 50, acc: 70, armorBars: 0, armor: 0, unique: false, commander: false, abilities: [],
+        hp: 100, dmg: 50, missDmg: defaultMissDmg(50), acc: 70, armorBars: 0, armor: 0, unique: false, commander: false, abilities: [],
       };
     case 'equipment':
       return { id: '', kind, name: '', subType: '', weaponClass: '', unique: false, stats: {}, equipRestriction: '', abilities: [] };
@@ -224,6 +228,8 @@ export function validateCard(card: CatalogCard, otherNames: Iterable<string>): V
     if (!isInt(card.level) || card.level < 1 || card.level > 4) errors.level = 'Level must be 1–4';
     if (!isInt(card.hp) || card.hp < 1) errors.hp = 'HP must be a whole number ≥ 1';
     nonNegInt(errors, 'dmg', card.dmg, 'DMG');
+    if (!isInt(card.missDmg) || card.missDmg < 0 || card.missDmg % 10 !== 0) errors.missDmg = 'Miss DMG must be a multiple of 10 ≥ 0';
+    else if (isInt(card.dmg) && card.missDmg > card.dmg) errors.missDmg = 'Miss DMG can’t be more than DMG';
     nonNegInt(errors, 'acc', card.acc, 'ACC');
     nonNegInt(errors, 'armorBars', card.armorBars, 'Armor Bars');
     nonNegInt(errors, 'armor', card.armor, 'Armor');
@@ -340,7 +346,9 @@ export function parseCard(raw: unknown): CatalogCard | null {
     if (!str(subType) || !str(allegiance) || !str(species)) return null;
     if (!num(level) || !num(hp) || !num(dmg) || !num(acc) || !num(armorBars) || !num(armor)) return null;
     if (!bool(unique) || !bool(commander) || !strArr(abilities)) return null;
-    return { id, kind: 'hero', name, subType, allegiance, species, level, hp, dmg, acc, armorBars, armor, unique, commander, abilities };
+    // Cards saved before Miss DMG existed get the default.
+    const missDmg = num(r.missDmg) ? r.missDmg : defaultMissDmg(dmg);
+    return { id, kind: 'hero', name, subType, allegiance, species, level, hp, dmg, missDmg, acc, armorBars, armor, unique, commander, abilities };
   }
   if (r.kind === 'equipment') {
     const { subType, weaponClass, unique, abilities, stats: rawStats, equipRestriction } = r;
@@ -460,12 +468,13 @@ export function abilityLines(c: CatalogCard): string[] {
   return c.kind === 'ability' ? [c.text] : c.abilities;
 }
 
-export type StatKey = 'level' | 'hp' | 'dmg' | 'acc' | 'armorBars' | 'armor';
+export type StatKey = 'level' | 'hp' | 'dmg' | 'missDmg' | 'acc' | 'armorBars' | 'armor';
 
 /** Numeric stat as the sheet shows it; Equipment shows its bonus, Ability blank. */
 export function statOf(c: CatalogCard, key: StatKey): number | null {
   if (c.kind === 'hero') return c[key];
-  if (c.kind === 'equipment') return key === 'level' ? null : c.stats[key] ?? 0;
+  // Equipment DMG bonuses apply to both DMG and Miss DMG, so there's no separate Miss column value.
+  if (c.kind === 'equipment') return key === 'level' || key === 'missDmg' ? null : c.stats[key] ?? 0;
   return null;
 }
 

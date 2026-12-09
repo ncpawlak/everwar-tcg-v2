@@ -114,35 +114,35 @@ works the same for the player and the CPU.
 - **Declaring attacks:** pick a Hero that is able to attack, then an enemy Hero. A target can be illegal because it is untargetable, a forced target ("must target") applies, a pinned Moonrise Ambush target applies, or a High Ground target needs a Weapon (`targetLegality.ts`). Each Hero attacks once per turn unless an ability grants more (`maxAttacks`).
 - **Dice:** one **d20** per attacker. The hit threshold is **t = ⌊ACC ÷ 10⌋** (ACC 70 hits on 7 or lower).
 
-  | Roll | Outcome | DMG multiplier | Is a Hit? |
+  | Roll | Outcome | Damage | Is a Hit? |
   |------|---------|----------------|-----------|
-  | 20 | **Crit** (always) | ×2 | Yes |
-  | exactly t, Special Hero (Level 3–4) attacking | **Crit** | ×2 | Yes |
-  | 1 | **Fumble** | ×0 | No |
-  | 2 … t | **Normal** | ×1 | Yes |
-  | above t | **Miss** | ×0.5 | No |
+  | 20 | **Crit** (always) | 2 × DMG | Yes |
+  | exactly t, Special Hero (Level 3–4) attacking | **Crit** | 2 × DMG | Yes |
+  | 1 | **Fumble** | 0 | No |
+  | 2 … t | **Normal** | DMG | Yes |
+  | above t | **Miss** | Miss DMG (see below) | No |
 
-- **Hits vs misses** (`isHit`): only normal hits and crits are **Hits**. A miss still does its half damage, but it never triggers anything that needs a Hit: on-hit riders, finishers, Bunker Busting (break all bars), Disruptive Precision weapon strikes, or bar-ignoring abilities such as Anvil's. A fumble does nothing.
+- **Hits vs misses** (`isHit`): only normal hits and crits are **Hits**. A miss still does its Miss DMG, but it never triggers anything that needs a Hit: on-hit riders, finishers, Bunker Busting (break all bars), Disruptive Precision weapon strikes, or bar-ignoring abilities such as Anvil's. A fumble does nothing.
 - **Armor** (`applyArmorToHit`), applied to each attack:
   - **Flat Armor** is subtracted from HP damage: `max(0, dmg − armor)`.
   - **Armor Bars** absorb whole attacks:
     - A **normal** hit breaks **1 bar** and deals **0** HP damage.
-    - A **miss** is soaked completely by any intact bar, which **does not break**. With no bars, the miss deals its half damage minus Armor.
+    - A **miss** is soaked completely by any intact bar, which **does not break**. With no bars, the miss deals its Miss DMG minus Armor.
     - A crit against **2+ bars** breaks **2 bars** and deals **0** HP damage.
     - A crit against **exactly 1 bar** breaks it and lets through a **normal (×1)** hit, minus Armor.
     - A crit against **0 bars** deals the full doubled damage, minus Armor.
     - A fumble changes nothing.
   - Abilities can change this:
-    - Armor Piercing Rounds ignores bars and Armor, including on a miss: the half damage goes straight to HP.
+    - Armor Piercing Rounds ignores bars and Armor, including on a miss: the Miss DMG goes straight to HP.
     - Anvil's normal hits ignore bars.
     - Tankwalker reduces damage from unarmed attackers.
     - Deployable Cover absorbs up to 40.
 - **Elimination:** a Hero at **0 HP** is eliminated at the end of Resolution. It and its linked Equipment go to its owner's GY.
 - **HP** is tracked per card, and a Hero that is not damaged has its full effective HP. Effective stats are base stats + Equipment + auras + turn buffs and debuffs (`combatStats.ts`).
 
-### Per-Hero Miss DMG (approved rule, not implemented yet; [#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10))
+### Per-Hero Miss DMG ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10))
 
-Until this ships, `main` uses the flat ×0.5 miss in the table above.
+Implemented in `diceRules.ts` (`baseMissDmg`, `outcomeDamage`, `resolveRoll`) and `combatStats.ts` (`missLine`).
 
 - **Two damage stats.** Every Hero has a **DMG** (hit damage) and a **Miss DMG**.
   - Both are multiples of 10, and 0 ≤ Miss DMG ≤ DMG.
@@ -167,7 +167,7 @@ Until this ships, `main` uses the flat ×0.5 miss in the table above.
 - **Data:**
   - A Miss DMG column in the stat sheet and in `cardData.ts`.
   - A Miss DMG field in the Configure builder.
-  - The CPU will score attacks by expected damage (ACC × hit / miss / crit odds), not raw DMG.
+  - The CPU scores attacks by kill chance and expected damage over every d20 outcome (`opponentAI.planAttacks`), not raw DMG.
 - **Why:**
   - Each Hero rolls a single d20, so a 0-damage miss is a big swing. Under that older rule, 37% of rolls did nothing.
   - Per-Hero values keep chip damage while letting cards opt into all-or-nothing (snipers) or reliable (grazers) play.

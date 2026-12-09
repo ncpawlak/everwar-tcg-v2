@@ -1,5 +1,6 @@
 import type { Card, CardId, CardType, DeckId, EquipStats, GameState, Rarity, SlotId } from './types';
 import { shuffleArray } from './shuffle';
+import { defaultMissDmg } from './diceRules';
 
 /** The three typed families, in canonical order. A = Hero, B = Ability, C = Equipment. */
 export const CARD_TYPES: readonly CardType[] = ['A', 'B', 'C'];
@@ -26,6 +27,8 @@ export interface HeroData {
   level: number;
   hp: number;
   dmg: number;
+  /** Damage on a miss. Omit to use the default (half DMG, rounded down to 10). */
+  missDmg?: number;
   acc: number;
   armorBars: number;
   armor: number;
@@ -349,6 +352,7 @@ export function heroProfile(h: HeroData): Omit<Card, 'id' | 'type'> {
     level: h.level,
     ...(h.commander ? { commander: true } : {}),
     dmg: h.dmg,
+    missDmg: h.missDmg ?? defaultMissDmg(h.dmg),
     acc: h.acc,
     hp: h.hp,
     subType: h.subType,

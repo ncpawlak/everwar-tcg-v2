@@ -2,6 +2,7 @@ import type { Card, CardId, GameState, OppCSlotId, OppSlotId, SlotId, StatKey } 
 import { collectAuras, auraStatDelta, type SideField } from '../abilities/auras';
 import type { AuraStat } from '../abilities/abilityIR';
 import { RULE, maxAttacks, thermalDroneAcc } from '../abilities/cardRules';
+import { baseMissDmg } from './diceRules';
 
 /**
  * Pure combat-stat math. An A card's shown stats are its base values plus
@@ -136,6 +137,15 @@ export interface EffectiveStats {
   hp: StatLine;
   dmg: StatLine;
   acc: StatLine;
+  /** Miss DMG: the printed value shifted by the full DMG delta, floored at 0. */
+  missDmg: StatLine;
+}
+
+/** Miss DMG line: every DMG modifier applies to Miss DMG in full (min 0). */
+export function missLine(card: Card | undefined, dmg: StatLine): StatLine {
+  const base = baseMissDmg(card);
+  const value = Math.max(0, base + dmg.delta);
+  return { value, delta: value - base };
 }
 
 /** Hero (A) cards a side controls on its A-board, for aura collection. */
@@ -219,7 +229,8 @@ export function effectiveStats(state: GameState, aSlot: SlotId): EffectiveStats 
     return { value: base[stat] + delta, delta };
   };
 
-  return { hp: line('hp'), dmg: line('dmg'), acc: line('acc') };
+  const dmg = line('dmg');
+  return { hp: line('hp'), dmg, acc: line('acc'), missDmg: missLine(card, dmg) };
 }
 
 /**
@@ -253,5 +264,6 @@ export function opponentEffectiveStats(state: GameState, oppSlot: OppSlotId): Ef
     return { value: base[stat] + delta, delta };
   };
 
-  return { hp: line('hp'), dmg: line('dmg'), acc: line('acc') };
+  const dmg = line('dmg');
+  return { hp: line('hp'), dmg, acc: line('acc'), missDmg: missLine(card, dmg) };
 }

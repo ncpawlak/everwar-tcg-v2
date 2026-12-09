@@ -42,6 +42,35 @@ describe('planAttacks', () => {
     expect(out.O1).toBe('A2');
   });
 
+  it('counts a Miss DMG roll as a kill chance: a reliable grazer finishes a low-HP Hero', () => {
+    // 50/50 at ACC 50 kills a 50-HP Hero on any roll but a fumble; a 100/0 sniper only on a hit.
+    const targets2 = [
+      { slot: 'A1' as const, hp: 50, bars: 0, level: 1 },
+      { slot: 'A2' as const, hp: 100, bars: 0, level: 1 },
+    ];
+    const grazer = planAttacks({ attackers: [{ slot: 'O1', dmg: 50, missDmg: 50, acc: 50 }], targets: targets2, forced: null, difficulty: 'normal' });
+    expect(grazer.O1).toBe('A1');
+  });
+
+  it('Hard weights a kill by its chance and sends the higher expected damage first', () => {
+    const out = planAttacks({
+      attackers: [
+        { slot: 'O1', dmg: 100, missDmg: 0, acc: 30 }, // expected 30
+        { slot: 'O2', dmg: 60, missDmg: 30, acc: 80 }, // expected ~51
+      ],
+      targets: [
+        { slot: 'A1', hp: 60, bars: 0, level: 2 },
+        { slot: 'A2', hp: 100, bars: 0, level: 3 },
+      ],
+      forced: null,
+      difficulty: 'hard',
+    });
+    // O2 picks first and takes the likely kill; the 30% sniper then follows up on the
+    // Hero expected to be left on ~9 HP rather than gambling on the 100-HP one.
+    expect(out.O2).toBe('A1');
+    expect(out.O1).toBe('A1');
+  });
+
   it('a forced target (Iron Wall) overrides every difficulty', () => {
     const out = planAttacks({ attackers: [{ slot: 'O1', dmg: 10 }], targets, forced: 'A1', difficulty: 'hard' });
     expect(out.O1).toBe('A1');

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import type { Card } from '../state/types';
+import { baseMissDmg } from '../state/diceRules';
 import { abilityLabel, equipmentLabel, equipmentStatLine } from '../state/abilities';
 import { activatedAbilityViews, continuousActivatableNow } from '../abilities/activated';
 import { parseAbilities } from '../abilities/parseAbility';
@@ -212,7 +213,7 @@ export function InspectionPanel() {
               <>
                 <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
                   <Stat label="HP" value={shown.hp ?? 0} color="#2f9e46" />
-                  <Stat label="DMG" value={shown.dmg ?? 0} color="#e0663d" />
+                  <Stat label="DMG" value={`${shown.dmg ?? 0}/${baseMissDmg(shown)}`} color="#e0663d" />
                   <Stat label="ACC" value={shown.acc ?? 0} color="#3d9be0" />
                 </div>
                 {((shown.armor ?? 0) > 0 || (shown.armorBars ?? 0) > 0 || shown.unique) && (
@@ -425,7 +426,7 @@ export function InspectionPanel() {
   );
 }
 
-function Stat({ label, value, color }: { label: string; value: number; color: string }) {
+function Stat({ label, value, color }: { label: string; value: number | string; color: string }) {
   return (
     <div
       style={{

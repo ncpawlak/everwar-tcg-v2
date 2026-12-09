@@ -12,11 +12,9 @@
 |-------|-------|
 | **Current phase / gate** | Everwar TCG · **Phase 8 "Fractured Front"** — card set, ability engine, two constructed decks, CPU AI and animation polish are on `main` (last released version **0.10.3**; animation polish, extra catalog abilities, the CPU speed-up, the dice change, the Start menu and the Configure screen sit under `[Unreleased]` in `CHANGELOG.md`). A full playable match against the CPU works end to end |
 | **Active branch** | `main` at `45ca8e7` (merge of PR #13, Configure screen). Work happens on per-feature branches merged by PR |
-| **In-flight** | **Planned only, nothing in code yet:**
+| **In-flight** |
   - **Comeback / Last Stand scoring change**: a simulation is in progress.
-  - **Per-Hero hit/miss damage**: approved rule, written in `spec.md` §8 ("Per-Hero Miss DMG"). Every Hero gets a Miss DMG in tens, defaulting to DMG ÷ 2 rounded down. DMG modifiers apply to both values in full. Not implemented yet ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)).
-
-  Apart from that marked subsection, `spec.md` describes `main` |
+  - **Per-Hero hit/miss damage** ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)): implemented on branch `npawlakel-miss-damage-planning`, not merged yet. See `spec.md` §8 ("Per-Hero Miss DMG"). |
 | **Last milestone** | The Start menu (PR #12) and the Configure screen with the card catalog and card builder (PR #13), after the dice change (PR #11) and the CPU speed-up (PR #9) |
 | **Blocked on** | Nothing |
 | **Next up** | Pick the next direction from the open plans above, or from the known gaps below |
@@ -34,7 +32,7 @@
 - **[Unreleased]:**
   - **Graphics: Standard/High** toggle (High adds bloom); **Motion: Full/Reduced** toggle.
   - **Dice change** (PR #11):
-    - A miss deals half damage minus Armor.
+    - A miss deals half damage minus Armor (being replaced by per-Hero Miss DMG, #10).
     - An Armor Bar soaks a miss without breaking.
     - A roll of 1 is a Fumble for 0 damage, replacing Glancing.
     - Misses aren't Hits, so on-hit effects don't trigger.

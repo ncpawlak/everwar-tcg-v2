@@ -634,7 +634,7 @@ export function createGameStore(
        * Bar on the target, deal no HP damage, and mark the ability used this turn.
        * Otherwise Hidden Finisher is checked first (a low-HP Normal Hero is sent
        * straight to the Graveyard, ignoring armor); failing that, normal armor
-       * math applies. A miss deals only its half damage through armor (bars soak it
+       * math applies. A miss deals only its Miss DMG through armor (bars soak it
        * without breaking; no riders / finishers / weapon strike). A fumble (or a
        * vacated target) is a no-op.
        */
@@ -935,7 +935,7 @@ export function createGameStore(
                 const tgt = s.attackTargets[k as SlotId];
                 const tgtId = tgt ? s.opponentBoard[tgt] : null;
                 const holo = tgtId ? holoMarkAcc(s, 'player', tgtId) : 0;
-                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + penalty + holo, special);
+                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + penalty + holo, special, eff.missDmg.value);
               }
               return { resolutionRolls: settled, resolutionResults: results };
             });
@@ -1020,7 +1020,20 @@ export function createGameStore(
           });
           const attackers = OPP_SLOT_IDS.flatMap((o) =>
             s.opponentBoard[o] && heroCanAttack(s, 'opponent', o)
-              ? [{ slot: o, dmg: opponentEffectiveStats(s, o).dmg.value, damageBonus: damageCounterBonus(s, 'opponent', s.opponentBoard[o]!) }]
+              ? (() => {
+                  const eff = opponentEffectiveStats(s, o);
+                  const id = s.opponentBoard[o]!;
+                  return [
+                    {
+                      slot: o,
+                      dmg: eff.dmg.value,
+                      missDmg: eff.missDmg.value,
+                      acc: eff.acc.value,
+                      special: isSpecialHero(s.opponentCards[id]),
+                      damageBonus: damageCounterBonus(s, 'opponent', id),
+                    },
+                  ];
+                })()
               : [],
           );
           const plan = planAttacks({ attackers, targets, forced: null, difficulty: cpuDifficulty() });
@@ -1226,7 +1239,7 @@ export function createGameStore(
                 const tgt = s.oppAttackTargets[k as OppSlotId];
                 const tgtId = tgt ? s.board[tgt] : null;
                 const holo = tgtId ? holoMarkAcc(s, 'opponent', tgtId) : 0;
-                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + holo, special);
+                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + holo, special, eff.missDmg.value);
               }
               return { oppResolutionRolls: settled, oppResolutionResults: results };
             });
