@@ -153,6 +153,8 @@ function TrayDie({ side, slot, state }: { side: TraySide; slot: SlotId | OppSlot
   const { camera } = useThree();
   const reduced = useFxSettings((s) => s.reducedMotion);
   const rolling = state.rolling;
+  // The die whose attack is striking right now glows so the volley reads in order.
+  const active = useGameStore((s) => s.activeAttacker === slot) && !rolling;
   const [display, setDisplay] = useState<number | null>(rolling ? null : state.value);
 
   // Every new roll (rising edge of `rolling`) gets a fresh landing spot + throw.
@@ -209,7 +211,14 @@ function TrayDie({ side, slot, state }: { side: TraySide; slot: SlotId | OppSlot
     <>
       <group ref={groupRef} position={reduced || !rolling ? end : throwRef.current.start}>
         <mesh ref={meshRef} geometry={DIE_GEOMETRY} castShadow>
-          <meshStandardMaterial color={DIE_COLORS[side]} flatShading metalness={0.35} roughness={0.45} />
+          <meshStandardMaterial
+            color={DIE_COLORS[side]}
+            emissive={active ? '#e7b84a' : '#000000'}
+            emissiveIntensity={active ? 0.55 : 0}
+            flatShading
+            metalness={0.35}
+            roughness={0.45}
+          />
           <Edges threshold={12} color="#e7c874" />
         </mesh>
         {display !== null ? (
@@ -217,7 +226,7 @@ function TrayDie({ side, slot, state }: { side: TraySide; slot: SlotId | OppSlot
             <Text
               position={[0, 0, DICE_TRAY.dieRadius + 0.06]}
               fontSize={DICE_TRAY.dieRadius * 0.95}
-              color={rolling ? '#f5e6c8' : '#ffffff'}
+              color={rolling ? '#f5e6c8' : active ? '#ffe9a8' : '#ffffff'}
               anchorX="center"
               anchorY="middle"
               outlineWidth={0.02}

@@ -54,6 +54,8 @@
 - The board's two fields are spaced further apart to make room for the dice tray, and the camera is reframed to fit.
 - The d20 that floated above an attacking card is removed; dice now roll only in the tray. HIT/MISS outcome popups stay on the card.
 - The coin flip no longer covers the board with a full-screen overlay; only a "Coin flip — who goes first?" / "You go first!" banner remains.
+- The coin flip is faster: COIN_FLIP_SPIN_MS 1800 → 1000 ms and COIN_FLIP_RESULT_MS 1300 → 900 ms.
+- In Resolution, all attackers' dice are now rolled together into the tray, for you and the CPU. Attacks still strike one at a time using those rolls, with the striking attacker's die glowing gold. The dice stay in the tray until Resolution ends, and there is no separate roll between attacks.
 - Reduced dice swing: a miss (roll above the ACC threshold) now deals **half damage** instead of 0, so attacks almost always chip in. Flat Armor still subtracts from miss damage.
   - An Armor Bar absorbs a miss completely and is **not** broken by it.
   - A natural 1 is now a **FUMBLE** (0 damage), replacing the old glancing half-damage roll. Crits and normal hits are unchanged.

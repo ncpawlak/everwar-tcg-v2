@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Card, CardId, CardType, DeckId, DeckHold, Difficulty, FieldHold, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
+import type { Card, CardId, CardType, DeckId, DeckHold, DiceState, Difficulty, FieldHold, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { createFxQueue, type FxQueue } from './fxQueue';
 import { playerInputLocked } from './inputLock';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
@@ -78,9 +78,9 @@ export const OPENING_SHUFFLES = 3;
 /** Opening: pause (ms) between riffles, and before the deal starts. */
 export const OPENING_SHUFFLE_GAP_MS = 220;
 /** Opening: how long (ms) the coin spins before it lands. */
-export const COIN_FLIP_SPIN_MS = 1800;
+export const COIN_FLIP_SPIN_MS = 1000;
 /** Opening: how long (ms) the landed coin shows its result before turn 1. */
-export const COIN_FLIP_RESULT_MS = 1300;
+export const COIN_FLIP_RESULT_MS = 900;
 
 /** How long (ms) a freshly set card is showcased over the field before it flies
  * down into its slot. */
@@ -116,9 +116,9 @@ export const DRAW_PHASE_DWELL_MS = 900;
 
 /** Faces on the battle die. */
 export const DICE_SIDES = 20;
-/** How long (ms) the D20 tumbles before it settles on its value. */
+/** How long (ms) the Resolution volley's D20s tumble before they settle. */
 export const DICE_ROLL_MS = 800;
-/** How long (ms) the settled die stays on screen before it clears. */
+/** Beat (ms) on the settled volley before the first attack strikes. */
 export const DICE_HOLD_MS = 600;
 /**
  * Delay (ms) before the Resolution dice begin tumbling, so they wait for the
@@ -129,9 +129,9 @@ export const RESOLUTION_ROLL_DELAY_MS = 1700;
 /** How long (ms) the outcome-announcement pop-up (HIT / MISS / FUMBLE /
  * CRITICAL) stays above each attacker's stat plate after the dice vanish. */
 export const OUTCOME_POPUP_MS = 1600;
-/** Pause between one resolved attack and the next attack's roll. */
+/** Pause between one resolved attack and the next attack's strike. */
 export const ATTACK_GAP_MS = 350;
-/** CPU retarget: hold on the redrawn arrow before rolling. */
+/** CPU retarget: hold on the redrawn arrow before striking. */
 export const RETARGET_PAUSE_MS = 700;
 /** How long (ms) to hold in Resolution after doomed cards leave for the
  * graveyard, so their travel animation lands before the End banner starts.
@@ -910,39 +910,37 @@ export function createGameStore(
           });
           return;
         }
-        rollPlayerAttack(src, rest);
+        strikePlayerAttack(src, rest);
       };
 
-      /** Roll, settle and land ONE attacker's strike, then continue the queue. */
-      const rollPlayerAttack = (src: SlotId, rest: SlotId[]) => {
-        const value = 1 + Math.floor(Math.random() * DICE_SIDES);
-        set((s) => ({
-          activeAttacker: src,
-          outcomePopups: {},
-          damagePopups: {},
-          resolutionResults: {},
-          resolutionRolls: { [src]: { value, rolling: true } },
-          lastRolls: { ...s.lastRolls, [src]: value },
-        }));
-        setTimeout(() => {
-          if (get().phase !== 'resolution') return;
-          set((s) => {
-            const eff = effectiveStats(s, src);
-            const attackerId = s.board[src];
-            const special = isSpecialHero(attackerId ? s.cardsById[attackerId] : undefined);
-            const penalty = attackerId ? echoLeadPenalty(s, 'player', src, s.attacksMade[attackerId] ?? 0) : 0;
-            const tgt = s.attackTargets[src];
-            const tgtId = tgt ? s.opponentBoard[tgt] : null;
-            const holo = tgtId ? holoMarkAcc(s, 'player', tgtId) : 0;
-            const result = resolveRoll(value, eff.dmg.value, eff.acc.value + penalty + holo, special, eff.missDmg.value);
-            return { resolutionRolls: { [src]: { value, rolling: false } }, resolutionResults: { [src]: result } };
-          });
-        }, DICE_ROLL_MS);
-        setTimeout(() => {
-          if (get().phase !== 'resolution') return;
-          set((s) => ({ outcomePopups: { ...s.resolutionResults } }));
-          landPlayerAttack(src, rest);
-        }, DICE_ROLL_MS + DICE_HOLD_MS);
+      /**
+       * Strike with ONE attacker, using the d20 it already threw in the
+       * Resolution volley (every die is rolled together up front; attacks then
+       * play out one at a time). The die stays in the tray; the attacker is
+       * marked active and its HIT/MISS pops as the strike lands.
+       */
+      const strikePlayerAttack = (src: SlotId, rest: SlotId[]) => {
+        const s0 = get();
+        const value = s0.resolutionRolls[src]?.value ?? 1 + Math.floor(Math.random() * DICE_SIDES);
+        set((s) => {
+          const eff = effectiveStats(s, src);
+          const attackerId = s.board[src];
+          const special = isSpecialHero(attackerId ? s.cardsById[attackerId] : undefined);
+          const penalty = attackerId ? echoLeadPenalty(s, 'player', src, s.attacksMade[attackerId] ?? 0) : 0;
+          const tgt = s.attackTargets[src];
+          const tgtId = tgt ? s.opponentBoard[tgt] : null;
+          const holo = tgtId ? holoMarkAcc(s, 'player', tgtId) : 0;
+          const result = resolveRoll(value, eff.dmg.value, eff.acc.value + penalty + holo, special, eff.missDmg.value);
+          return {
+            activeAttacker: src,
+            damagePopups: {},
+            resolutionRolls: { ...s.resolutionRolls, [src]: { value, rolling: false } },
+            resolutionResults: { [src]: result },
+            outcomePopups: { [src]: result },
+            lastRolls: { ...s.lastRolls, [src]: value },
+          };
+        });
+        landPlayerAttack(src, rest);
       };
 
       /**
@@ -991,7 +989,7 @@ export function createGameStore(
         setTimeout(() => {
           if (get().phase !== 'resolution') return;
           const fell = removeDeadOpponentHeroes();
-          set({ outcomePopups: {}, damagePopups: {}, resolutionRolls: {} });
+          set({ outcomePopups: {}, damagePopups: {} });
           setTimeout(() => runPlayerAttacks(rest), (fell ? GRAVEYARD_TRAVEL_MS : 0) + ATTACK_GAP_MS);
         }, OUTCOME_POPUP_MS);
       };
@@ -1029,7 +1027,31 @@ export function createGameStore(
           }, RESOLUTION_ROLL_DELAY_MS + 300);
           return;
         }
-        setTimeout(() => runPlayerAttacks(sources), RESOLUTION_ROLL_DELAY_MS);
+        setTimeout(() => {
+          if (get().phase !== 'resolution') return;
+          rollVolley('player', sources, () => runPlayerAttacks(sources));
+        }, RESOLUTION_ROLL_DELAY_MS);
+      };
+
+      /**
+       * Throw every attacker's d20 into the tray at once, settle them together,
+       * then hand off to the one-at-a-time strike sequence. Values are chosen
+       * here and read back by each strike.
+       */
+      const rollVolley = <S extends SlotId | OppSlotId>(side: 'player' | 'opponent', sources: S[], then: () => void) => {
+        const key = side === 'player' ? 'resolutionRolls' : 'oppResolutionRolls';
+        const values = Object.fromEntries(sources.map((src) => [src, 1 + Math.floor(Math.random() * DICE_SIDES)])) as Record<string, number>;
+        const dice = (rolling: boolean) =>
+          Object.fromEntries(sources.map((src) => [src, { value: values[src], rolling }])) as Record<string, DiceState>;
+        const live = () => (side === 'player' ? get().phase === 'resolution' : oppActive());
+        set((s) => ({ [key]: dice(true), lastRolls: { ...s.lastRolls, ...values } }) as Partial<GameState>);
+        setTimeout(() => {
+          if (!live()) return;
+          set({ [key]: dice(false) } as Partial<GameState>);
+        }, DICE_ROLL_MS);
+        setTimeout(() => {
+          if (live()) then();
+        }, DICE_ROLL_MS + DICE_HOLD_MS);
       };
 
       /**
@@ -1307,7 +1329,9 @@ export function createGameStore(
           }
           return { attacksMade, bonusAttacks, pinnedTargets, usedActivatedAbilities };
         });
-        setTimeout(() => runOppAttacks(sources), RESOLUTION_ROLL_DELAY_MS);
+        setTimeout(() => {
+          if (oppActive()) rollVolley('opponent', sources, () => runOppAttacks(sources));
+        }, RESOLUTION_ROLL_DELAY_MS);
       };
 
       /** CPU retarget after its declared target fell: the lowest-HP legal
@@ -1345,46 +1369,40 @@ export function createGameStore(
             oppAttackTargets: { ...s.oppAttackTargets, [src]: alt },
             notice: makeNotice(`CPU ${name} retargets ${s.cardsById[s.board[alt]!]?.name ?? 'a Hero'}`),
           });
-          setTimeout(() => oppActive() && rollOppAttack(src, rest), RETARGET_PAUSE_MS);
+          setTimeout(() => oppActive() && strikeOppAttack(src, rest), RETARGET_PAUSE_MS);
           return;
         }
-        rollOppAttack(src, rest);
+        strikeOppAttack(src, rest);
       };
 
-      /** Roll, settle and land ONE CPU attacker's strike on the player. */
-      const rollOppAttack = (src: OppSlotId, rest: OppSlotId[]) => {
-        const value = 1 + Math.floor(Math.random() * DICE_SIDES);
-        set((s) => ({
-          activeAttacker: src,
-          oppOutcomePopups: {},
-          oppDamagePopups: {},
-          oppResolutionResults: {},
-          oppResolutionRolls: { [src]: { value, rolling: true } },
-          lastRolls: { ...s.lastRolls, [src]: value },
-        }));
+      /** CPU mirror of `strikePlayerAttack`: strike with the die it already
+       *  threw in the volley, then dwell on the pop-ups and continue. */
+      const strikeOppAttack = (src: OppSlotId, rest: OppSlotId[]) => {
+        const value = get().oppResolutionRolls[src]?.value ?? 1 + Math.floor(Math.random() * DICE_SIDES);
+        set((s) => {
+          const eff = opponentEffectiveStats(s, src);
+          const attackerId = s.opponentBoard[src];
+          const special = isSpecialHero(attackerId ? s.opponentCards[attackerId] : undefined);
+          const tgt = s.oppAttackTargets[src];
+          const tgtId = tgt ? s.board[tgt] : null;
+          const holo = tgtId ? holoMarkAcc(s, 'opponent', tgtId) : 0;
+          const result = resolveRoll(value, eff.dmg.value, eff.acc.value + holo, special, eff.missDmg.value);
+          return {
+            activeAttacker: src,
+            oppOutcomePopups: {},
+            oppDamagePopups: {},
+            oppResolutionRolls: { ...s.oppResolutionRolls, [src]: { value, rolling: false } },
+            oppResolutionResults: { [src]: result },
+            lastRolls: { ...s.lastRolls, [src]: value },
+          };
+        });
+        applyOppHit(src);
         setTimeout(() => {
           if (!oppActive()) return;
-          set((s) => {
-            const eff = opponentEffectiveStats(s, src);
-            const attackerId = s.opponentBoard[src];
-            const special = isSpecialHero(attackerId ? s.opponentCards[attackerId] : undefined);
-            const tgt = s.oppAttackTargets[src];
-            const tgtId = tgt ? s.board[tgt] : null;
-            const holo = tgtId ? holoMarkAcc(s, 'opponent', tgtId) : 0;
-            const result = resolveRoll(value, eff.dmg.value, eff.acc.value + holo, special, eff.missDmg.value);
-            return { oppResolutionRolls: { [src]: { value, rolling: false } }, oppResolutionResults: { [src]: result } };
-          });
-        }, DICE_ROLL_MS);
-        setTimeout(() => {
-          if (!oppActive()) return;
-          applyOppHit(src);
-          setTimeout(() => {
-            if (!oppActive()) return;
-            const fell = removeDeadPlayerHeroes();
-            set({ oppOutcomePopups: {}, oppDamagePopups: {}, oppResolutionRolls: {} });
-            setTimeout(() => runOppAttacks(rest), (fell ? GRAVEYARD_TRAVEL_MS : 0) + ATTACK_GAP_MS);
-          }, OUTCOME_POPUP_MS);
-        }, DICE_ROLL_MS + DICE_HOLD_MS);
+          const fell = removeDeadPlayerHeroes();
+          set({ oppOutcomePopups: {}, oppDamagePopups: {} });
+          setTimeout(() => runOppAttacks(rest), (fell ? GRAVEYARD_TRAVEL_MS : 0) + ATTACK_GAP_MS);
+        }, OUTCOME_POPUP_MS);
       };
 
       /** Land one settled CPU strike: armor math, finishers, riders. */
@@ -2908,7 +2926,7 @@ export function createGameStore(
           targeting: null,
           aimPoint: null,
         });
-        rollPlayerAttack(rp.sourceSlot, rest);
+        strikePlayerAttack(rp.sourceSlot, rest);
         return;
       }
       set((s) => {

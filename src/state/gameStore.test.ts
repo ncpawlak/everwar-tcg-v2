@@ -1097,20 +1097,24 @@ describe('P4 turn / phase mechanics', () => {
       expect(store.getState().resolutionRolls).toEqual({});
 
       vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS);
-      // Attacks resolve ONE AT A TIME in declaration order: only A1 rolls first.
-      let rolls = store.getState().resolutionRolls;
-      expect(Object.keys(rolls)).toEqual(['A1']);
-      expect(rolls.A1.rolling).toBe(true);
-      expect(rolls.A1.value).toBeGreaterThanOrEqual(1);
-      expect(rolls.A1.value).toBeLessThanOrEqual(20);
-      expect(store.getState().lastRolls.A1).toBe(rolls.A1.value);
-      expect(store.getState().activeAttacker).toBe('A1');
+      // Every attacker's die is thrown into the tray AT ONCE.
+      const rolls = store.getState().resolutionRolls;
+      expect(Object.keys(rolls).sort()).toEqual(['A1', 'A2']);
+      for (const src of ['A1', 'A2']) {
+        expect(rolls[src].rolling).toBe(true);
+        expect(rolls[src].value).toBeGreaterThanOrEqual(1);
+        expect(rolls[src].value).toBeLessThanOrEqual(20);
+        expect(store.getState().lastRolls[src]).toBe(rolls[src].value);
+      }
+      expect(store.getState().outcomePopups).toEqual({});
 
       vi.advanceTimersByTime(DICE_ROLL_MS);
       expect(store.getState().resolutionRolls.A1.rolling).toBe(false);
+      expect(store.getState().resolutionRolls.A2.rolling).toBe(false);
 
-      // Dice settle-hold, then A1's outcome pop-up + damage land alone.
+      // Settle-hold, then attacks strike ONE AT A TIME: A1's pop-up + damage land alone.
       vi.advanceTimersByTime(DICE_HOLD_MS);
+      expect(store.getState().activeAttacker).toBe('A1');
       expect(store.getState().phase).toBe('resolution');
       expect(Object.keys(store.getState().outcomePopups)).toEqual(['A1']);
       const oppId = store.getState().opponentBoard.O1!;
@@ -1121,13 +1125,12 @@ describe('P4 turn / phase mechanics', () => {
       // After the dwell, A1's pop-ups clear and A2 rolls next.
       vi.advanceTimersByTime(OUTCOME_POPUP_MS);
       expect(store.getState().outcomePopups).toEqual({});
+      // Both dice stay in the tray; A2 strikes with the value it already rolled.
+      expect(Object.keys(store.getState().resolutionRolls).sort()).toEqual(['A1', 'A2']);
       vi.advanceTimersByTime(ATTACK_GAP_MS);
-      rolls = store.getState().resolutionRolls;
-      expect(Object.keys(rolls)).toEqual(['A2']);
       expect(store.getState().activeAttacker).toBe('A2');
-
-      vi.advanceTimersByTime(DICE_ROLL_MS + DICE_HOLD_MS);
       expect(Object.keys(store.getState().outcomePopups)).toEqual(['A2']);
+      expect(store.getState().lastRolls.A2).toBe(rolls.A2.value);
       const second = store.getState().outcomePopups.A2.damage ?? 0;
       expect(store.getState().currentHp[oppId] ?? maxHp).toBe(maxHp - first - second);
 
@@ -2301,13 +2304,14 @@ describe('Sequential Resolution: immediate elimination + retarget (spec §7)', (
       vi.advanceTimersByTime(GRAVEYARD_TRAVEL_MS + ATTACK_GAP_MS);
       expect(store.getState().retargetPrompt).toEqual({ sourceSlot: 'A2' });
       expect(store.getState().targeting).toBe('A2');
-      expect(store.getState().resolutionRolls).toEqual({}); // no roll until a target is confirmed
+      const a2Roll = store.getState().resolutionRolls.A2.value; // thrown in the opening volley
+      expect(store.getState().outcomePopups).toEqual({}); // but no strike until a target is confirmed
 
       store.getState().assignTarget('O2');
       expect(store.getState().retargetPrompt).toBeNull();
       expect(store.getState().attackTargets.A2).toBe('O2');
-      expect(Object.keys(store.getState().resolutionRolls)).toEqual(['A2']);
-      vi.advanceTimersByTime(DICE_ROLL_MS + DICE_HOLD_MS);
+      // Strikes straight away with the die it already rolled — no re-roll.
+      expect(store.getState().resolutionRolls.A2).toEqual({ value: a2Roll, rolling: false });
       expect(store.getState().currentHp['opp-O2']).toBeLessThan(4000);
     } finally {
       rnd.mockRestore();
@@ -2342,7 +2346,7 @@ describe('Sequential Resolution: immediate elimination + retarget (spec §7)', (
       vi.advanceTimersByTime(KILL + NEXT);
       expect(store.getState().retargetPrompt).toBeNull();
       expect(store.getState().phase).toBe('end');
-      expect(store.getState().lastRolls.A2).toBeUndefined(); // never rolled
+      expect(store.getState().activeAttacker).not.toBe('A2'); // never struck
     } finally {
       rnd.mockRestore();
       vi.useRealTimers();
