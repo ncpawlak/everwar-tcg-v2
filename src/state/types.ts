@@ -227,6 +227,15 @@ export interface FieldHold {
   slot: string;
 }
 
+/** A card an ability pulled off a Deck, drawn on top of its old Deck spot
+ *  until its own beat (deck pulls play one card at a time). */
+export interface DeckHold {
+  cardId: CardId;
+  side: 'player' | 'opponent';
+  /** Its index in the Deck before the pull. */
+  index: number;
+}
+
 /**
  * A transient activated-ability showcase: the owning Hero pops to the center of
  * the field with an amber ripple to signal the ability fired, then springs back
@@ -456,6 +465,8 @@ export interface GameState {
   /** Cards an ability moved off the field, held in their slot until their
    *  queued beat. Purely visual. */
   fieldHolds?: FieldHold[];
+  /** Cards an ability pulled off a Deck, waiting for their beat. Visual only. */
+  deckHolds?: DeckHold[];
   /** Cards a CPU effect revealed off the top of its Deck, shown in a popup the
    *  player closes before the CPU continues. `picked` are the ones it took. */
   opponentReveal?: OpponentReveal | null;

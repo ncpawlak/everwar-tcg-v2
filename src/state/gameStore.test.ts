@@ -2335,6 +2335,26 @@ describe('P8 On-Set triggers (v3 wording)', () => {
     }
   });
 
+  it('the Deck rule applies to On-Set abilities too: Stay Armed equips, then Disturbs a beat later', () => {
+    vi.useFakeTimers();
+    try {
+      const deck = ['card-hero-6', 'card-equipment-11', 'card-hero-7', 'card-equipment-7'];
+      const store = storeForSet('card-hero-52', 'replen', 1, { deck });
+      const released: { id: string; at: number }[] = [];
+      store.subscribe((s, prev) => {
+        for (const h of prev.deckHolds ?? []) {
+          if (!(s.deckHolds ?? []).some((d) => d.cardId === h.cardId)) released.push({ id: h.cardId, at: Date.now() });
+        }
+      });
+      store.getState().placePendingSummon('A2');
+      vi.advanceTimersByTime(10_000);
+      expect(released.map((r) => r.id)).toEqual(['card-equipment-11', 'card-equipment-7']);
+      expect(released[1].at - released[0].at).toBeGreaterThanOrEqual(SEQ_BEAT_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('Stay Armed does nothing when the Hero is already equipped', () => {
     vi.useFakeTimers();
     try {
@@ -2613,7 +2633,7 @@ describe('B-card spells', () => {
     vi.useRealTimers();
   });
 
-  it('Black Duffle Bag: each Weapon is drawn on its own beat, then the Disturb', () => {
+  it('Black Duffle Bag: each Weapon leaves the Deck on its own beat, then the Disturb', () => {
     vi.useFakeTimers();
     const base = createInitialState();
     const spell = Object.values(base.cardsById).find((c) => c.name === 'Black Duffle Bag')!.id;
@@ -2621,16 +2641,21 @@ describe('B-card spells', () => {
     const rest = base.deck.filter((id) => id !== spell && !weapons.includes(id) && base.cardsById[id].subType !== 'Weapon');
     const deck = [...rest, ...weapons];
     const store = createGameStore({ ...base, hand: [spell], deck, phase: 'main' });
+    const released: { id: string; at: number }[] = [];
+    store.subscribe((s, prev) => {
+      for (const h of prev.deckHolds ?? []) {
+        if (!(s.deckHolds ?? []).some((d) => d.cardId === h.cardId)) released.push({ id: h.cardId, at: Date.now() });
+      }
+    });
     cast(store, spell);
-    const counts = () => [store.getState().hand.length, store.getState().replen.length];
-    const seen: number[][] = [counts()];
-    for (let t = 0; t < 4000; t += 50) {
-      vi.advanceTimersByTime(50);
-      const c = counts();
-      if (c.join() !== seen[seen.length - 1].join()) seen.push(c);
-    }
-    expect(seen).toEqual([[1, 0], [2, 0], [2, 1]]);
+    vi.advanceTimersByTime(4000);
+    const disturbed = rest[rest.length - 1];
+    // Top Weapon first, then the next, then the Disturbed card flips to Replen.
+    expect(released.map((r) => r.id)).toEqual([weapons[1], weapons[0], disturbed]);
+    expect(released[1].at - released[0].at).toBeGreaterThanOrEqual(SEQ_BEAT_MS);
+    expect(released[2].at - released[1].at).toBeGreaterThanOrEqual(SEQ_BEAT_MS);
     expect([...store.getState().hand].sort()).toEqual([...weapons].sort());
+    expect(store.getState().replen).toEqual([disturbed]);
     vi.useRealTimers();
   });
 

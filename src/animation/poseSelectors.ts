@@ -88,6 +88,18 @@ export function selectCardVisual(
     };
   }
 
+  // A card an ability pulled off the Deck waits face-down on it for its beat.
+  const pulled = state.deckHolds?.find((h) => h.cardId === cardId && h.side === 'player');
+  if (pulled) {
+    return {
+      pose: deckCardPose(pulled.index),
+      faceUp: false,
+      zone: 'deck',
+      config: SPRING.draw,
+      scale: BOARD_CARD_SCALE,
+    };
+  }
+
   // Board (occupies a slot)
   for (const slotId of SLOT_IDS) {
     if (state.board[slotId] === cardId) {
@@ -114,9 +126,13 @@ export function selectCardVisual(
   }
 
   // In hand — fan layout, with an optional hover lift straight up on screen.
-  const handIndex = state.hand.indexOf(cardId);
+  // Cards still held on the Deck join the fan on their beat.
+  const hand = state.deckHolds?.some((h) => h.side === 'player')
+    ? state.hand.filter((id) => !state.deckHolds!.some((h) => h.cardId === id && h.side === 'player'))
+    : state.hand;
+  const handIndex = hand.indexOf(cardId);
   if (handIndex >= 0) {
-    const pose = handCardPoses(state.hand.length)[handIndex];
+    const pose = handCardPoses(hand.length)[handIndex];
     const lifted =
       hoveredCardId === cardId
         ? {
@@ -192,6 +208,8 @@ export function selectOpponentCardVisual(
   // A CPU Hand card an effect just took is drawn by OpponentHand's flash/glide
   // until it lands, so it doesn't pop straight into the GY here.
   if (state.handTargets?.some((t) => t.cardId === cardId && t.side === 'opponent')) return null;
+  // A card an ability pulled off the CPU Deck stays hidden in it until its beat.
+  if (state.deckHolds?.some((h) => h.cardId === cardId && h.side === 'opponent')) return null;
   // A card an ability just moved off the field waits in its slot for its beat.
   const held = state.fieldHolds?.find((h) => h.cardId === cardId && h.side === 'opponent');
   if (held) {

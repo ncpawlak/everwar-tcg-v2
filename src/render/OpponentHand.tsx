@@ -46,7 +46,12 @@ function OppHandBack({ pose, deckTop, delay }: { pose: Pose; deckTop: Pose; dela
 }
 
 export function OpponentHand() {
-  const opponentHand = useGameStore((s) => s.opponentHand);
+  const fullHand = useGameStore((s) => s.opponentHand);
+  const deckHolds = useGameStore((s) => s.deckHolds);
+  // Cards an ability is still pulling off the Deck join the fan on their beat.
+  const opponentHand = deckHolds?.some((h) => h.side === 'opponent')
+    ? fullHand.filter((id) => !deckHolds.some((h) => h.cardId === id))
+    : fullHand;
   const taken = useGameStore((s) => s.handTargets);
   const deckCount = useGameStore((s) => s.opponentDeck.length);
   const handPoses = opponentHandPoses(opponentHand.length);

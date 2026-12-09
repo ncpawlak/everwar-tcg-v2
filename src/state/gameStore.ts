@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Card, CardId, CardType, DeckId, DiceState, Difficulty, FieldHold, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
+import type { Card, CardId, CardType, DeckId, DeckHold, DiceState, Difficulty, FieldHold, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { createFxQueue, type FxQueue } from './fxQueue';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createDeckState, createInitialState, OPENING_HAND_SIZE, otherDeck, PLAYABLE_DECKS } from './cardData';
@@ -2048,30 +2048,13 @@ export function createGameStore(
               resolveAt(i + 1, memo);
               return;
             }
-            const before = get();
-            const r = beginStep(before, 'player', step, memo);
-            const drawn = (r.patch.hand ?? before.hand).filter((id) => !before.hand.includes(id) && before.deck.includes(id));
-            // A multi-card tutor: pull the cards off the Deck one at a time first.
-            drawn.slice(0, -1).forEach((id, k) =>
-              fxq.enqueue({
-                ms: SEQ_BEAT_MS,
-                start: () => {
-                  const moved = drawn.slice(0, k + 1);
-                  set((st) => ({ deck: st.deck.filter((d) => !moved.includes(d)), hand: [...st.hand, id] }));
-                },
-              }),
-            );
-            fxq.enqueue({
-              ms: Object.keys(r.patch).length ? SEQ_BEAT_MS : 0,
-              start: () => {
-                if (!applyPlayerStep(r, cardId)) return;
-                if (r.choice) {
-                  set({ spellChoice: { sourceCardId: cardId, stepIndex: i, ...r.choice, memo: r.memo } });
-                  return;
-                }
-                resolveAt(i + 1, r.memo);
-              },
-            });
+            const r = beginStep(get(), 'player', step, memo);
+            if (!applyPlayerStep(r, cardId)) return;
+            if (r.choice) {
+              set({ spellChoice: { sourceCardId: cardId, stepIndex: i, ...r.choice, memo: r.memo } });
+              return;
+            }
+            resolveAt(i + 1, r.memo);
           },
         });
       resolveAt(from, memo);
@@ -2773,7 +2756,7 @@ export function createGameStore(
 
     reset: () => {
       fxq.clear();
-      set(() => ({ ...get(), ...createInitialState(), handTargets: [], fieldHolds: [], opponentReveal: null }));
+      set(() => ({ ...get(), ...createInitialState(), handTargets: [], fieldHolds: [], deckHolds: [], opponentReveal: null }));
     },
 
     closeOpponentReveal: () => {
@@ -2791,6 +2774,7 @@ export function createGameStore(
   trackUnconfirmedKill(store);
   trackHandTargets(store, fxq);
   trackFieldHolds(store, fxq);
+  trackDeckHolds(store, fxq);
   return store;
 }
 
@@ -2870,6 +2854,58 @@ function trackFieldHolds(store: StoreApi<GameStore>, fxq: FxQueue) {
       ms: GRAVEYARD_TRAVEL_MS,
       start: () => store.setState((st) => ({ fieldHolds: (st.fieldHolds ?? []).filter((h) => !ids.has(h.cardId)) })),
     });
+  });
+}
+
+/**
+ * The queue's Deck rule, for every card's ability (player and CPU): cards an
+ * effect pulls off a Deck move one per beat, never together. Pulls into the
+ * Hand or onto the field go first (draws, tutors, Sets, equips), then cards
+ * sent to Replen / the GY (Disturb, mills), each top card first. Each waits on
+ * its Deck spot until its beat. Field removals from the same change (costs,
+ * destroys) leave together, before these. Only effects run under
+ * `fxq.capture` are sequenced; cards revealed into limbo are left alone.
+ */
+function trackDeckHolds(store: StoreApi<GameStore>, fxq: FxQueue) {
+  store.subscribe((s, prev) => {
+    if (!fxq.capturing()) return;
+    const sides = [
+      {
+        side: 'player' as const,
+        deck: [s.deck, prev.deck],
+        keep: (id: CardId) => s.hand.includes(id) || Object.values(s.board).includes(id),
+        discard: (id: CardId) => s.replen.includes(id) || s.graveyard.includes(id),
+      },
+      {
+        side: 'opponent' as const,
+        deck: [s.opponentDeck, prev.opponentDeck],
+        keep: (id: CardId) =>
+          s.opponentHand.includes(id) ||
+          [s.opponentBoard, s.opponentBBoard, s.opponentCBoard].some((b) => Object.values(b).includes(id)),
+        discard: (id: CardId) => s.opponentReplen.includes(id) || s.opponentGraveyard.includes(id),
+      },
+    ];
+    const keep: DeckHold[] = [];
+    const discard: DeckHold[] = [];
+    for (const { side, deck: [now, before], keep: kept, discard: dropped } of sides) {
+      if (now === before) continue;
+      before.forEach((id, index) => {
+        if (now.includes(id)) return;
+        if (kept(id)) keep.push({ cardId: id, side, index });
+        else if (dropped(id)) discard.push({ cardId: id, side, index });
+      });
+    }
+    const topFirst = (a: DeckHold, b: DeckHold) => b.index - a.index;
+    const added = [...keep.sort(topFirst), ...discard.sort(topFirst)];
+    if (!added.length) return;
+    const ids = new Set(added.map((h) => h.cardId));
+    store.setState((st) => ({ deckHolds: [...(st.deckHolds ?? []).filter((h) => !ids.has(h.cardId)), ...added] }));
+    for (const h of added) {
+      fxq.enqueue({
+        ms: SEQ_BEAT_MS,
+        start: () => store.setState((st) => ({ deckHolds: (st.deckHolds ?? []).filter((d) => d.cardId !== h.cardId) })),
+      });
+    }
   });
 }
 
