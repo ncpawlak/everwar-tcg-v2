@@ -2,6 +2,7 @@ import type { CSSProperties } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import { PHASE_ORDER, PHASE_LABEL } from '../state/types';
 import { battleReadiness } from '../state/targetLegality';
+import { playerInputLocked } from '../state/inputLock';
 import { FLASH_CSS_KEY_PEAK, FLASH_PERIOD_MS, flashCssDelay } from '../fx/flash';
 
 /**
@@ -18,6 +19,7 @@ export function TurnHud() {
   const phaseAnnounce = useGameStore((s) => s.phaseAnnounce);
   const activePlayer = useGameStore((s) => s.activePlayer);
   const advancePhase = useGameStore((s) => s.advancePhase);
+  const locked = useGameStore(playerInputLocked);
   // Battle readiness: "declared / able" for your Heroes this Battle phase.
   const readinessKey = useGameStore((s) => {
     if (s.activePlayer !== 'player' || s.phase !== 'battle') return '';
@@ -35,7 +37,7 @@ export function TurnHud() {
   // The button is inert during auto-advancing phases (Draw, Resolution, End)
   // and the whole opponent turn — only Main and Battle need a manual click.
   const autoAdvance =
-    opponentTurn || phase === 'draw' || phase === 'resolution' || phase === 'end';
+    opponentTurn || phase === 'draw' || phase === 'resolution' || phase === 'end' || locked;
 
   return (
     <div data-ui-overlay style={WRAP_STYLE}>

@@ -1,6 +1,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { Card, CardId, CardType, DeckId, DeckHold, Difficulty, FieldHold, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { createFxQueue, type FxQueue } from './fxQueue';
+import { playerInputLocked } from './inputLock';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createDeckState, createInitialState, OPENING_HAND_SIZE, otherDeck, PLAYABLE_DECKS } from './cardData';
 import { equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
@@ -413,6 +414,13 @@ export function createGameStore(
     // `cpuPace()`× faster. The player's own turn keeps its normal pacing.
     const setTimeout = (fn: () => void, ms = 0) => globalThis.setTimeout(fn, ms / cpuPace());
     fxq.setPace(cpuPace);
+    // Mirror the queue's busy flag into state (deferred so it never lands inside
+    // another `set` that spreads the old state over it).
+    fxq.onBusyChange(() => queueMicrotask(() => {
+      if (get().fxBusy !== fxq.busy()) set({ fxBusy: fxq.busy() });
+    }));
+    /** Engine-wide: the player can't start an action while effects animate. */
+    const inputLocked = () => fxq.busy() || playerInputLocked(get());
     /** Run one CPU effect step, holding its visuals for their own queued beat. */
     const fxStep = (step: () => boolean | void) => fxq.capture(step);
     /** After at least `ms`, once queued visuals have finished, run `fn`. */
@@ -541,6 +549,33 @@ export function createGameStore(
         if (!hasHero) awardPoints(side === 'player' ? 'opponent' : 'player', EMPTY_FIELD_POINTS);
       };
 
+      /**
+       * End-of-turn cleanup, both sides: each non-continuous Ability Card leaves
+       * its B slot for the GY on its own queued beat (left to right), so it
+       * visibly travels there instead of vanishing during the Replen shuffle.
+       */
+      const sweepEndAbilityCards = (side: 'player' | 'opponent') => {
+        const slots = side === 'player' ? (['B1', 'B2', 'B3', 'B4'] as const) : (['OB1', 'OB2', 'OB3', 'OB4'] as const);
+        for (const slot of slots) {
+          fxq.capture(() =>
+            set((s) => {
+              if (side === 'player') {
+                const id = s.board[slot as SlotId];
+                if (!id || s.cardsById[id]?.continuous) return s;
+                return { ...s, board: { ...s.board, [slot]: null }, graveyard: [...s.graveyard, id] };
+              }
+              const id = s.opponentBBoard[slot as OppBSlotId];
+              if (!id || s.opponentCards[id]?.continuous) return s;
+              return {
+                ...s,
+                opponentBBoard: { ...s.opponentBBoard, [slot]: null },
+                opponentGraveyard: [...s.opponentGraveyard, id],
+              };
+            }),
+          );
+        }
+      };
+
       const runEndPhase = () => {
         scoreEmptyField('player');
         {
@@ -548,18 +583,7 @@ export function createGameStore(
           if (cont.notices.length) set({ ...cont.patch, notice: makeNotice(cont.notices.join(' · ')) });
         }
         if (get().replen.length > 0) get().replenIntoDeck();
-        set((s) => {
-          const board = { ...s.board };
-          const sent: CardId[] = [];
-          for (const slot of ['B1', 'B2', 'B3', 'B4'] as SlotId[]) {
-            const id = board[slot];
-            if (id && !s.cardsById[id]?.continuous) {
-              sent.push(id);
-              board[slot] = null;
-            }
-          }
-          return sent.length ? { ...s, board, graveyard: [...s.graveyard, ...sent] } : s;
-        });
+        sweepEndAbilityCards('player');
         // Scavenge The Dead (Ogre): draw 1 per enemy Hero eliminated/destroyed this turn, max 2.
         {
           const sc = scavengeDraws(get(), 'player');
@@ -1048,9 +1072,9 @@ export function createGameStore(
           // End auto-advances (Phase 7): after a dwell, hand the turn to the
           // other player. Only the player's End routes through here; the
           // opponent's End is handled inside runOpponentTurn.
-          setTimeout(() => {
+          afterFx(END_PHASE_DWELL_MS, () => {
             if (get().phase === 'end' && get().activePlayer === 'player' && !get().counterPrompt) runOpponentTurn();
-          }, END_PHASE_DWELL_MS);
+          });
         }
       };
 
@@ -1201,22 +1225,13 @@ export function createGameStore(
           if (ca.ir.optional && (cpuDifficulty() === 'easy' || !counterCashIn(get(), 'opponent', id))) continue;
           counterTransform('opponent', id);
         }
+        // Mirror of the player's End cleanup: non-continuous Ability cards go to the GY.
+        sweepEndAbilityCards('opponent');
         set((s) => {
-          // Mirror of the player's End cleanup: non-continuous Ability cards go to the GY.
-          const opponentBBoard = { ...s.opponentBBoard };
-          const sent: CardId[] = [];
-          for (const ob of Object.keys(opponentBBoard) as OppBSlotId[]) {
-            const id = opponentBBoard[ob];
-            if (id && !s.opponentCards[id]?.continuous) {
-              sent.push(id);
-              opponentBBoard[ob] = null;
-            }
-          }
           return {
             phase: 'end',
             phaseAnnounce: s.phaseAnnounce + 1,
             oppAttackTargets: {},
-            ...(sent.length ? { opponentBBoard, opponentGraveyard: [...s.opponentGraveyard, ...sent] } : {}),
             // Mirror of the player's End: the Replen pile shuffles back into the
             // Deck (with a visible riffle) — only when there's something to shuffle.
             ...(s.opponentReplen.length
@@ -1231,7 +1246,7 @@ export function createGameStore(
           );
         }
         scoreEmptyField('opponent');
-        setTimeout(() => {
+        afterFx(END_PHASE_DWELL_MS, () => {
           if (!oppActive() || get().winner) return;
           // "During your opponent's next turn" effects (Heavy Suppression, Iron
           // Wall) expire as that turn ends.
@@ -1255,7 +1270,7 @@ export function createGameStore(
             enemyDownThisTurn: 0,
           }));
           goToPhase('draw');
-        }, END_PHASE_DWELL_MS);
+        });
       };
 
       /**
@@ -2245,6 +2260,7 @@ export function createGameStore(
     beginDrag: (cardId) =>
       set((s) => {
         if (s.activePlayer !== 'player') return s; // no input on the opponent's turn
+        if (inputLocked()) return s;
         if (s.dragging !== null) return s;
         if (!s.hand.includes(cardId)) return s;
         return {
@@ -2326,6 +2342,7 @@ export function createGameStore(
       // Battle-timed Ability Cards), and never interrupts an active drag or a
       // tribute already in progress (material picker open, or awaiting a slot).
       if (s.activePlayer !== 'player' || s.dragging !== null) return;
+      if (inputLocked()) return;
       if (s.pendingTribute !== null || s.pendingSummon !== null) return;
       if (!s.hand.includes(cardId)) return;
       const card = s.cardsById[cardId];
@@ -2483,6 +2500,7 @@ export function createGameStore(
     activateAbility: (cardId, abilityIndex) => {
       const s = get();
       if (s.activePlayer !== 'player' || s.phase !== 'main' || s.abilityTargeting) return;
+      if (inputLocked()) return;
       const card = s.cardsById[cardId];
       if (!card || !card.abilities || abilityIndex < 0 || abilityIndex >= card.abilities.length) return;
       const ir = parseAbility(card.abilities[abilityIndex]);
@@ -2510,6 +2528,7 @@ export function createGameStore(
     activateContinuous: (cardId) => {
       const s = get();
       if (!continuousActivatableNow(s, cardId)) return;
+      if (inputLocked()) return;
       const r = activateScavenge(s, 'player', cardId);
       if (r) set({ ...r.patch, notice: makeNotice(r.notice) });
     },
@@ -2662,6 +2681,7 @@ export function createGameStore(
     activatePileAbility: (cardId) => {
       const s = get();
       if (s.activePlayer !== 'player' || s.phase !== 'main') return;
+      if (inputLocked()) return;
       const card = s.cardsById[cardId];
       if (!card) return;
       const pile: 'graveyard' | 'replen' | null = s.replen.includes(cardId)
@@ -2840,6 +2860,7 @@ export function createGameStore(
 
     advancePhase: () => {
       if (get().activePlayer !== 'player') return; // opponent auto-plays its turn
+      if (inputLocked()) return;
       const phase = get().phase;
       // No attacks on the first turn of the game: Main goes straight to End.
       if (phase === 'main') goToPhase(get().turn === 1 ? 'end' : 'battle');
@@ -2852,6 +2873,7 @@ export function createGameStore(
       set((s) => {
         if (s.activePlayer !== 'player') return s;
         if (s.phase !== 'battle') return s;
+        if (inputLocked()) return s;
         if (slotId[0] !== 'A' || !s.board[slotId]) return s;
         // A Hero Set this turn can't attack unless a Weapon was equipped to it.
         if (!heroCanAttack(s, 'player', slotId)) return s;
@@ -3043,6 +3065,61 @@ function trackFieldHolds(store: StoreApi<GameStore>, fxq: FxQueue) {
  * `fxq.capture` are sequenced; cards revealed into limbo are left alone.
  */
 function trackDeckHolds(store: StoreApi<GameStore>, fxq: FxQueue) {
+  // Cards revealed off a Deck into limbo (a pick popup). When they later land,
+  // they leave from the Deck top one per beat like any other Deck pull.
+  const limbo = new Set<CardId>();
+  store.subscribe((s, prev) => {
+    if (limbo.size) {
+      const sides = [
+        { side: 'player' as const, deck: s.deck, hand: s.hand, boards: [s.board], piles: [s.replen, s.graveyard] },
+        {
+          side: 'opponent' as const,
+          deck: s.opponentDeck,
+          hand: s.opponentHand,
+          boards: [s.opponentBoard, s.opponentBBoard, s.opponentCBoard],
+          piles: [s.opponentReplen, s.opponentGraveyard],
+        },
+      ];
+      const landed: DeckHold[] = [];
+      for (const { side, deck, hand, boards, piles } of sides) {
+        let index = deck.length;
+        for (const id of [...limbo]) {
+          if (deck.includes(id)) {
+            limbo.delete(id);
+            continue;
+          }
+          const keep = hand.includes(id) || boards.some((b) => Object.values(b).includes(id));
+          const drop = piles.some((p) => p.includes(id));
+          if (!keep && !drop) continue;
+          limbo.delete(id);
+          landed.push({ cardId: id, side, index: index++ });
+        }
+      }
+      if (landed.length) {
+        const ids = new Set(landed.map((h) => h.cardId));
+        store.setState((st) => ({ deckHolds: [...(st.deckHolds ?? []).filter((h) => !ids.has(h.cardId)), ...landed] }));
+        for (const h of landed) {
+          fxq.enqueue({
+            ms: SEQ_BEAT_MS,
+            start: () => store.setState((st) => ({ deckHolds: (st.deckHolds ?? []).filter((d) => d.cardId !== h.cardId) })),
+          });
+        }
+      }
+    }
+    for (const [now, before] of [[s.deck, prev.deck], [s.opponentDeck, prev.opponentDeck]] as const) {
+      if (now === before) continue;
+      for (const id of before) {
+        if (now.includes(id)) continue;
+        const somewhere =
+          s.hand.includes(id) || s.opponentHand.includes(id) ||
+          s.replen.includes(id) || s.graveyard.includes(id) ||
+          s.opponentReplen.includes(id) || s.opponentGraveyard.includes(id) ||
+          Object.values(s.board).includes(id) ||
+          [s.opponentBoard, s.opponentBBoard, s.opponentCBoard].some((b) => Object.values(b).includes(id));
+        if (!somewhere) limbo.add(id);
+      }
+    }
+  });
   store.subscribe((s, prev) => {
     if (!fxq.capturing()) return;
     const sides = [

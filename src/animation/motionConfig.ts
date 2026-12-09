@@ -16,7 +16,14 @@ export const SPRING: Record<string, SpringConfig> = {
   snap: { mass: 1, tension: 320, friction: 26 },
   /** Summon showcase pop — a bouncy overshoot as the card leaps up to present. */
   summon: { mass: 1, tension: 240, friction: 16 },
+  /** Travel into a Graveyard / Replen pile — slow enough to read the flight. */
+  pile: { mass: 1, tension: 110, friction: 20 },
 };
+
+/** Peak height of the arc a card makes on its way into a pile. */
+export const PILE_ARC_HEIGHT = 0.9;
+/** Duration of that arc (≈ the pile spring's settle). */
+export const PILE_ARC_MS = 650;
 
 /** Height a dragged card floats above the board. */
 export const DRAG_LIFT = 0.55;

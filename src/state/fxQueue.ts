@@ -29,6 +29,8 @@ export interface FxQueue {
   clear: () => void;
   /** End the gate beat currently holding the queue, if any. */
   release: () => void;
+  /** Called whenever `busy()` flips. */
+  onBusyChange: (fn: (busy: boolean) => void) => void;
 }
 
 export function createFxQueue(): FxQueue {
@@ -40,6 +42,14 @@ export function createFxQueue(): FxQueue {
   let epoch = 0;
   let pace = () => 1;
   let gateEnd: (() => void) | null = null;
+  const listeners: ((busy: boolean) => void)[] = [];
+  let lastBusy = false;
+  const notify = () => {
+    const now = playing || groups.length > 0;
+    if (now === lastBusy) return;
+    lastBusy = now;
+    for (const fn of listeners) fn(now);
+  };
 
   const drainIdle = () => {
     while (!playing && !groups.length && idle.length) idle.shift()!();
@@ -50,9 +60,11 @@ export function createFxQueue(): FxQueue {
     const group = groups.shift();
     if (!group) {
       drainIdle();
+      notify();
       return;
     }
     playing = true;
+    notify();
     const mine = epoch;
     for (const b of group) b.start?.();
     const finish = () => {
@@ -106,7 +118,11 @@ export function createFxQueue(): FxQueue {
       idle.length = 0;
       playing = false;
       gateEnd = null;
+      notify();
     },
     release: () => gateEnd?.(),
+    onBusyChange: (fn) => {
+      listeners.push(fn);
+    },
   };
 }

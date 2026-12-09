@@ -5,6 +5,7 @@ import { useFrame } from '@react-three/fiber';
 import { AdditiveBlending, type Group, type Mesh, type MeshBasicMaterial } from 'three';
 import { CARD_HEIGHT, CARD_THICKNESS, CARD_WIDTH } from '../board/boardConfig';
 import { sampleCardMotion } from '../fx/cardMotion';
+import { PILE_ARC_HEIGHT, PILE_ARC_MS } from './motionConfig';
 import type { Pose } from '../state/types';
 
 /**
@@ -22,6 +23,7 @@ export function MotionCard({
   scale = 1,
   from,
   fxKey,
+  arcKey = 0,
   children,
 }: {
   pose: Pose;
@@ -29,6 +31,8 @@ export function MotionCard({
   scale?: number;
   from?: Pose;
   fxKey?: string;
+  /** Bump to play a lifted arc (a card travelling into a pile). */
+  arcKey?: number;
   children: ReactNode;
 }) {
   const spring = useSpring({
@@ -54,8 +58,27 @@ export function MotionCard({
       {fxKey ? <HitFlash fxKey={fxKey} /> : null}
     </a.group>
   );
+  // Always wrapped, so the first arc doesn't remount (and reset) the spring.
+  const arced = <Arc arcKey={arcKey}>{card}</Arc>;
 
-  return fxKey ? <FxOffset fxKey={fxKey}>{card}</FxOffset> : card;
+  return fxKey ? <FxOffset fxKey={fxKey}>{arced}</FxOffset> : arced;
+}
+
+/** Lifts its child along a half-sine for PILE_ARC_MS each time `arcKey` changes. */
+function Arc({ arcKey, children }: { arcKey: number; children: ReactNode }) {
+  const ref = useRef<Group>(null);
+  const run = useRef({ key: arcKey, start: 0, active: false });
+  useFrame(() => {
+    const g = ref.current;
+    if (!g) return;
+    const now = performance.now();
+    if (run.current.key !== arcKey) run.current = { key: arcKey, start: now, active: true };
+    if (!run.current.active) return;
+    const t = (now - run.current.start) / PILE_ARC_MS;
+    if (t >= 1) run.current.active = false;
+    g.position.y = t >= 1 ? 0 : PILE_ARC_HEIGHT * Math.sin(Math.PI * t);
+  });
+  return <group ref={ref}>{children}</group>;
 }
 
 function FxOffset({ fxKey, children }: { fxKey: string; children: ReactNode }) {

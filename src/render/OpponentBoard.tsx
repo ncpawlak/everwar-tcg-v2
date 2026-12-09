@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { buriedInPile } from './CardEntity';
 import { useColdGameState } from '../state/useGameStore';
 import {
@@ -9,7 +10,7 @@ import { TargetMarkers } from './TargetMarkers';
 import { selectOpponentCardVisual } from '../animation/poseSelectors';
 import { CardView } from '../cards/CardView';
 import { opponentFxKey } from '../fx/cardMotion';
-import { opponentSummonFromPose } from '../board/layout';
+import { opponentDeckPose, opponentHandPoses, opponentSummonFromPose } from '../board/layout';
 import { heroBars, heroMaxBars, heroArmor, opponentEffectiveStats, opponentField } from '../state/combatStats';
 import { projectingAuraCardIds } from '../abilities/auras';
 import {
@@ -48,13 +49,41 @@ export function OpponentBoard() {
   // Opponent Heroes projecting an active passive aura glow, same as the player.
   const oppAuraIds = projectingAuraCardIds(opponentField(state));
 
+  // Pile travel (engine-wide, mirrors the player's CardEntity): a CPU card that
+  // lands in its GY / Replen arcs there; one that was hidden in the CPU Deck or
+  // Hand first appears there and flies (flipping) from it, never popping in.
+  const track = useRef({ zones: new Map<string, string>(), keys: new Map<string, number>(), deck: new Set<string>(), hand: [] as string[] });
+  const tr = track.current;
+  const prevDeck = tr.deck;
+  const prevHand = tr.hand;
+  const deckTop = opponentDeckPose(state.opponentDeck.length);
+  const handPoses = opponentHandPoses(Math.max(1, prevHand.length));
+
+  const rendered = Object.keys(opponentCards).map((id) => {
+    const visual = selectOpponentCardVisual(state, id);
+    const was = tr.zones.get(id);
+    const now = visual?.zone;
+    if (now === 'graveyard' && was !== 'graveyard') tr.keys.set(id, (tr.keys.get(id) ?? 0) + 1);
+    let from = visual?.zone === 'summon' ? opponentSummonFromPose() : undefined;
+    if (now === 'graveyard' && was === undefined) {
+      const hi = prevHand.indexOf(id);
+      if (hi >= 0) from = handPoses[hi];
+      else if (prevDeck.has(id)) from = deckTop;
+    }
+    if (now) tr.zones.set(id, now);
+    else tr.zones.delete(id);
+    return { id, visual, from, arcKey: tr.keys.get(id) ?? 0 };
+  });
+  // Cards held on the Deck for their beat still count as leaving from it.
+  tr.deck = new Set([...state.opponentDeck, ...(state.deckHolds ?? []).filter((h) => h.side === 'opponent').map((h) => h.cardId)]);
+  tr.hand = [...state.opponentHand];
+
   return (
     <>
       {/* Every opponent card (on-board or traveling to the grave) is a MotionCard
           so zone changes animate. Keyed by card id, not slot, so a card removed
           from its slot keeps its identity and springs to the graveyard. */}
-      {Object.keys(opponentCards).map((id) => {
-        const visual = selectOpponentCardVisual(state, id);
+      {rendered.map(({ id, visual, from, arcKey }) => {
         if (!visual) return null;
         const card = opponentCards[id];
         return (
@@ -64,7 +93,8 @@ export function OpponentBoard() {
             config={visual.config}
             scale={visual.scale}
             fxKey={opponentFxKey(id)}
-            from={visual.zone === 'summon' ? opponentSummonFromPose() : undefined}
+            arcKey={arcKey}
+            from={from}
           >
             <CardView
               card={card}

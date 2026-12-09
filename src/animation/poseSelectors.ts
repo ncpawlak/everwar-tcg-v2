@@ -154,7 +154,7 @@ export function selectCardVisual(
       pose: graveyardCardPose(graveIndex),
       faceUp: true,
       zone: 'graveyard',
-      config: SPRING.snap,
+      config: SPRING.pile,
       scale: BOARD_CARD_SCALE,
     };
   }
@@ -166,14 +166,16 @@ export function selectCardVisual(
       pose: replenCardPose(replenIndex),
       faceUp: true,
       zone: 'replen',
-      config: SPRING.snap,
+      config: SPRING.pile,
       scale: BOARD_CARD_SCALE,
     };
   }
 
   // Otherwise in the deck (face down, board scale). During a shuffle the deck
   // splits into two lifted piles (spread pose) before collapsing back.
-  const deckIndex = state.deck.indexOf(cardId);
+  // A card in no zone (revealed off the Deck, awaiting a pick) waits on top.
+  const at = state.deck.indexOf(cardId);
+  const deckIndex = at >= 0 ? at : state.deck.length;
   return {
     pose: state.deckSpread ? deckSpreadPose(deckIndex) : deckCardPose(deckIndex),
     faceUp: false,
@@ -240,7 +242,7 @@ export function selectOpponentCardVisual(
     return {
       pose: opponentGraveyardCardPose(graveIndex),
       zone: 'graveyard',
-      config: SPRING.snap,
+      config: SPRING.pile,
       scale: BOARD_CARD_SCALE,
     };
   }
@@ -250,7 +252,7 @@ export function selectOpponentCardVisual(
     return {
       pose: opponentReplenCardPose(replenIndex),
       zone: 'graveyard',
-      config: SPRING.snap,
+      config: SPRING.pile,
       scale: BOARD_CARD_SCALE,
     };
   }

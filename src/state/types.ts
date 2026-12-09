@@ -472,6 +472,9 @@ export interface GameState {
   fieldHolds?: FieldHold[];
   /** Cards an ability pulled off a Deck, waiting for their beat. Visual only. */
   deckHolds?: DeckHold[];
+  /** True while queued ability/effect visuals play (mirrors the FX queue). The
+   *  player can't act until they finish — see `playerInputLocked`. */
+  fxBusy?: boolean;
   /** Cards a CPU effect revealed off the top of its Deck, shown in a popup the
    *  player closes before the CPU continues. `picked` are the ones it took. */
   opponentReveal?: OpponentReveal | null;

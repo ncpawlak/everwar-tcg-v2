@@ -58,6 +58,7 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
         px, py, pz, rx, ry, rz,
         config: visual.config,
         scale: visual.scale,
+        zone: visual.zone,
         card,
         // A board Hero glows while it is projecting an active passive aura.
         auraActive: auraIdsOf(state).has(cardId),
@@ -82,10 +83,19 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
     [v.px, v.py, v.pz, v.rx, v.ry, v.rz],
   );
 
+  // Engine-wide: any card that lands in a Graveyard / Replen pile from another
+  // zone (Deck, Hand, field, limbo) arcs there; a face-down Deck card flips
+  // over on the way since the pile pose is face-up.
+  const arc = useRef({ zone: v.zone, key: 0 });
+  if (arc.current.zone !== v.zone) {
+    if ((v.zone === 'graveyard' || v.zone === 'replen') && placed.current) arc.current.key++;
+    arc.current.zone = v.zone;
+  }
+
   if (!v.loose) placed.current = true;
   if (v.loose && !placed.current) return null;
   return (
-    <MotionCard pose={pose} config={v.config} scale={v.scale} fxKey={playerFxKey(cardId)}>
+    <MotionCard pose={pose} config={v.config} scale={v.scale} fxKey={playerFxKey(cardId)} arcKey={arc.current.key}>
       <HandTilt active={v.tilt}>
         <CardView
           card={v.card}

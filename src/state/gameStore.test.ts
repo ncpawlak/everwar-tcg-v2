@@ -122,12 +122,15 @@ describe('P2-S02/S08 game store actions', () => {
   });
 
   it('dropCard sets a C card on its linked A column (no random stat buff)', () => {
+    vi.useFakeTimers();
     const store = storeWithHand(['card-hero-6', 'card-equipment-1']);
     store.getState().beginDrag('card-hero-6');
     store.getState().dropCard('card-hero-6', 'A1');
+    vi.advanceTimersByTime(5000); // input waits for the summon showcase
 
     store.getState().beginDrag('card-equipment-1');
     store.getState().dropCard('card-equipment-1', 'C1'); // now legal: A1 occupied
+    vi.useRealTimers();
 
     const s = store.getState();
     expect(s.board.C1).toBe('card-equipment-1');
@@ -424,10 +427,27 @@ describe('P2-S02/S08 game store actions', () => {
     expect(s.hand).not.toContain('card-hero-6');
   });
 
+  it('locks player input while a summon showcase plays, then unlocks', () => {
+    vi.useFakeTimers();
+    const store = storeWithHand(['card-hero-6', 'card-hero-7']);
+    store.getState().autoPlaceCard('card-hero-6');
+    store.getState().autoPlaceCard('card-hero-7'); // blocked: showcase still playing
+    store.getState().beginDrag('card-hero-7');
+    expect(store.getState().board.A2).toBeNull();
+    expect(store.getState().dragging).toBeNull();
+    vi.advanceTimersByTime(5000);
+    store.getState().autoPlaceCard('card-hero-7');
+    expect(store.getState().board.A2).toBe('card-hero-7');
+    vi.useRealTimers();
+  });
+
   it('autoPlaceCard fills the NEXT free slot when earlier ones are taken', () => {
+    vi.useFakeTimers();
     const store = storeWithHand(['card-hero-6', 'card-hero-7']);
     store.getState().autoPlaceCard('card-hero-6'); // -> A1
+    vi.advanceTimersByTime(5000);
     store.getState().autoPlaceCard('card-hero-7'); // -> A2 (A1 now taken)
+    vi.useRealTimers();
     const s = store.getState();
     expect(s.board.A1).toBe('card-hero-6');
     expect(s.board.A2).toBe('card-hero-7');
@@ -1602,6 +1622,7 @@ describe('P8 activated abilities (self stat-buff, discard cost, end-of-turn)', (
       store.getState().chooseAbilityCost(FODDER);
       expect(store.getState().turnStatBuffs[ROMA]).toEqual({ acc: 30 });
       store.setState({ phase: 'end' });
+      vi.advanceTimersByTime(5000); // let the activation showcase finish
       store.getState().advancePhase(); // end -> opponent turn
       expect(store.getState().activePlayer).toBe('opponent');
       expect(store.getState().turnStatBuffs).toEqual({});
@@ -1791,6 +1812,7 @@ describe('P8 activated abilities (heal + GY recovery)', () => {
   const DEAD = 'card-hero-3';
 
   it('First Aid Kit heals the chosen Hero, capped at max HP', () => {
+    vi.useFakeTimers();
     const base = createInitialState();
     const store = createGameStore({
       ...base,
@@ -1808,10 +1830,12 @@ describe('P8 activated abilities (heal + GY recovery)', () => {
     expect(s.currentHp[ALLY]).toBe(80);
 
     // Next turn: heal from 90/100 caps at 100.
+    vi.advanceTimersByTime(5000);
     store.setState({ usedActivatedAbilities: {}, hand: ['card-hero-4'], currentHp: { [ALLY]: 90 } });
     store.getState().activateAbility(MEDIC, 0);
     store.getState().chooseAbilityCost('card-hero-4');
     store.getState().chooseAbilityTarget(ALLY);
+    vi.useRealTimers();
     s = store.getState();
     expect(s.currentHp[ALLY]).toBe(effectiveStats(s, 'A2').hp.value);
   });
