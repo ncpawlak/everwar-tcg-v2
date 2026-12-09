@@ -1191,12 +1191,19 @@ export function createGameStore(
             phaseAnnounce: s.phaseAnnounce + 1,
             oppAttackTargets: {},
             ...(sent.length ? { opponentBBoard, opponentGraveyard: [...s.opponentGraveyard, ...sent] } : {}),
-            // Mirror of the player's End: the Replen pile shuffles back into the Deck.
+            // Mirror of the player's End: the Replen pile shuffles back into the
+            // Deck (with a visible riffle) — only when there's something to shuffle.
             ...(s.opponentReplen.length
-              ? { opponentDeck: shuffleArray([...s.opponentDeck, ...s.opponentReplen]), opponentReplen: [] }
+              ? { opponentDeck: [...s.opponentDeck, ...s.opponentReplen], opponentReplen: [], opponentDeckSpread: true }
               : {}),
           };
         });
+        if (get().opponentDeckSpread) {
+          setTimeout(
+            () => set((s) => ({ opponentDeck: shuffleArray(s.opponentDeck), opponentDeckSpread: false })),
+            SHUFFLE_SPREAD_MS,
+          );
+        }
         scoreEmptyField('opponent');
         setTimeout(() => {
           if (!oppActive() || get().winner) return;
@@ -2708,8 +2715,11 @@ export function createGameStore(
 
     shuffleDeck: () => beginShuffle(),
 
-    replenIntoDeck: () =>
-      beginShuffle((s) => ({ deck: [...s.deck, ...s.replen], replen: [] })),
+    replenIntoDeck: () => {
+      // Nothing in Replen: no shuffle (and no shuffle animation).
+      if (get().replen.length === 0) return;
+      beginShuffle((s) => ({ deck: [...s.deck, ...s.replen], replen: [] }));
+    },
 
     // "Shuffle graveyard into deck" routes through the replen pile: the cards
     // land (shuffled) in replen, which itself folds back into the deck at End.
