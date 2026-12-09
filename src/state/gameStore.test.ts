@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS, HAND_TARGET_FLASH_MS, HAND_TARGET_TRAVEL_MS, ABILITY_SHOWCASE_MS, SET_LAND_MS, SEQ_BEAT_MS } from './gameStore';
+import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, ATTACK_GAP_MS, RETARGET_PAUSE_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS, HAND_TARGET_FLASH_MS, HAND_TARGET_TRAVEL_MS, ABILITY_SHOWCASE_MS, SET_LAND_MS, SEQ_BEAT_MS } from './gameStore';
 import { COALITION_DECK, createInitialState, DECK_SIZE } from './cardData';
 import type { GameState, Card, OppSlotId } from './types';
 import { effectiveStats } from './combatStats';
@@ -1077,54 +1077,42 @@ describe('P4 turn / phase mechanics', () => {
       expect(store.getState().resolutionRolls).toEqual({});
 
       vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS);
-      const rolls = store.getState().resolutionRolls;
-      expect(Object.keys(rolls).sort()).toEqual(['A1', 'A2']);
-      for (const slot of ['A1', 'A2']) {
-        expect(rolls[slot].rolling).toBe(true);
-        expect(rolls[slot].value).toBeGreaterThanOrEqual(1);
-        expect(rolls[slot].value).toBeLessThanOrEqual(20);
-        expect(store.getState().lastRolls[slot]).toBe(rolls[slot].value);
-      }
+      // Attacks resolve ONE AT A TIME in declaration order: only A1 rolls first.
+      let rolls = store.getState().resolutionRolls;
+      expect(Object.keys(rolls)).toEqual(['A1']);
+      expect(rolls.A1.rolling).toBe(true);
+      expect(rolls.A1.value).toBeGreaterThanOrEqual(1);
+      expect(rolls.A1.value).toBeLessThanOrEqual(20);
+      expect(store.getState().lastRolls.A1).toBe(rolls.A1.value);
+      expect(store.getState().activeAttacker).toBe('A1');
 
       vi.advanceTimersByTime(DICE_ROLL_MS);
       expect(store.getState().resolutionRolls.A1.rolling).toBe(false);
 
-      // Dice settle-hold, then the outcome pop-up snapshots. We STAY in Resolution
-      // while the die values + pop-up linger, so the End banner can't collide.
+      // Dice settle-hold, then A1's outcome pop-up + damage land alone.
       vi.advanceTimersByTime(DICE_HOLD_MS);
       expect(store.getState().phase).toBe('resolution');
-      expect(Object.keys(store.getState().outcomePopups).sort()).toEqual(['A1', 'A2']);
-      for (const slot of ['A1', 'A2'] as const) {
-        expect(['fumble', 'normal', 'miss', 'crit']).toContain(
-          store.getState().outcomePopups[slot].outcome,
-        );
-      }
-
-      // Both attackers targeted O1: its HP drops by their combined damage and a
-      // single red -total pop-up appears over the opponent.
-      const s = store.getState();
-      const totalDmg =
-        (s.outcomePopups['A1'].damage ?? 0) + (s.outcomePopups['A2'].damage ?? 0);
+      expect(Object.keys(store.getState().outcomePopups)).toEqual(['A1']);
       const oppId = store.getState().opponentBoard.O1!;
       const maxHp = store.getState().opponentCards[oppId].hp!;
-      if (totalDmg > 0) {
-        expect(s.currentHp[oppId]).toBe(Math.max(0, maxHp - totalDmg));
-        expect(s.damagePopups.O1).toBe(totalDmg);
-      } else {
-        expect(s.currentHp[oppId]).toBeUndefined();
-        expect(s.damagePopups).toEqual({});
-      }
+      const first = store.getState().outcomePopups.A1.damage ?? 0;
+      expect(store.getState().currentHp[oppId] ?? maxHp).toBe(maxHp - first);
 
-      // After the dwell the dice + pop-ups clear together...
+      // After the dwell, A1's pop-ups clear and A2 rolls next.
       vi.advanceTimersByTime(OUTCOME_POPUP_MS);
       expect(store.getState().outcomePopups).toEqual({});
-      expect(store.getState().resolutionRolls).toEqual({});
-      expect(store.getState().damagePopups).toEqual({});
-      // ...then it advances to End (held briefly for the slash travel if the
-      // opponent was destroyed this Resolution).
-      vi.advanceTimersByTime(GRAVEYARD_TRAVEL_MS);
-      expect(store.getState().phase).toBe('end');
+      vi.advanceTimersByTime(ATTACK_GAP_MS);
+      rolls = store.getState().resolutionRolls;
+      expect(Object.keys(rolls)).toEqual(['A2']);
+      expect(store.getState().activeAttacker).toBe('A2');
 
+      vi.advanceTimersByTime(DICE_ROLL_MS + DICE_HOLD_MS);
+      expect(Object.keys(store.getState().outcomePopups)).toEqual(['A2']);
+      const second = store.getState().outcomePopups.A2.damage ?? 0;
+      expect(store.getState().currentHp[oppId] ?? maxHp).toBe(maxHp - first - second);
+
+      vi.advanceTimersByTime(OUTCOME_POPUP_MS + ATTACK_GAP_MS);
+      expect(store.getState().phase).toBe('end');
       // Attack declaration + spent dice are cleared entering End; values persist.
       expect(store.getState().attackTargets).toEqual({});
       expect(store.getState().resolutionRolls).toEqual({});
@@ -1188,13 +1176,15 @@ describe('P4 turn / phase mechanics', () => {
       });
 
       store.getState().advancePhase(); // battle -> resolution
-      vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS);
-      vi.advanceTimersByTime(DICE_ROLL_MS);
-      vi.advanceTimersByTime(DICE_HOLD_MS);
+      vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS + DICE_ROLL_MS + DICE_HOLD_MS);
+      const oppId = store.getState().opponentBoard.O1!;
+      // A1 resolves first and breaks the lone bar (0 dmg)...
+      expect(store.getState().currentArmorBars[oppId]).toBe(0);
+      expect(store.getState().currentHp[oppId] ?? 300).toBe(300);
+      // ...then A2 lands its full 80.
+      vi.advanceTimersByTime(OUTCOME_POPUP_MS + ATTACK_GAP_MS + DICE_ROLL_MS + DICE_HOLD_MS);
 
       const s = store.getState();
-      const oppId = s.opponentBoard.O1!;
-      // A1 breaks the lone bar (0 dmg); A2 then lands its full 80.
       expect(s.currentArmorBars[oppId]).toBe(0);
       expect(s.currentHp[oppId]).toBe(220);
       expect(s.damagePopups.O1).toBe(80);
@@ -1300,7 +1290,7 @@ describe('P4 turn / phase mechanics', () => {
       vi.advanceTimersByTime(3100);
       expect(store.getState().destroying).toContain('O1');
 
-      vi.advanceTimersByTime(OUTCOME_POPUP_MS + GRAVEYARD_TRAVEL_MS + 50); // dwell, remove, -> End (before hand-off)
+      vi.advanceTimersByTime(OUTCOME_POPUP_MS + GRAVEYARD_TRAVEL_MS + ATTACK_GAP_MS + 50); // dwell, remove, -> End (before hand-off)
 
       const s = store.getState();
       expect(s.phase).toBe('end');
@@ -1359,7 +1349,7 @@ describe('P7-S3 opponent-as-attacker combat (bidirectional)', () => {
 
       // Run the opponent Resolution timeline: roll -> settle -> apply -> remove.
       vi.advanceTimersByTime(
-        RESOLUTION_ROLL_DELAY_MS + DICE_ROLL_MS + DICE_HOLD_MS + OUTCOME_POPUP_MS + GRAVEYARD_TRAVEL_MS + 60,
+        RESOLUTION_ROLL_DELAY_MS + DICE_ROLL_MS + DICE_HOLD_MS + OUTCOME_POPUP_MS + GRAVEYARD_TRAVEL_MS + ATTACK_GAP_MS + 60,
       );
 
       const s = store.getState();
@@ -2091,7 +2081,7 @@ describe('P8 combat triggers (S6, v3 wording)', () => {
       expect(s.currentHp['opp-O1']).toBeUndefined(); // no HP damage
       expect(s.usedActivatedAbilities['card-hero-57']).toContain('Bunker Busting Round');
       // Resolution resumes and settles to End.
-      vi.advanceTimersByTime(OUTCOME_POPUP_MS + 40);
+      vi.advanceTimersByTime(OUTCOME_POPUP_MS + ATTACK_GAP_MS + 40);
       expect(store.getState().phase).toBe('end');
     } finally {
       rnd.mockRestore();
@@ -2242,9 +2232,153 @@ describe('P8 combat triggers (S6, v3 wording)', () => {
       expect(store.getState().combatPrompt).not.toBeNull();
       expect(store.getState().currentHp['opp-O2']).toBeUndefined();
       store.getState().resolveCombatPrompt(true);
-      const s = store.getState();
-      expect(s.currentArmorBars['opp-O1']).toBe(0); // A1 bunker-busted
-      expect(s.currentHp['opp-O2']).toBe(240); // A2's 60 landed on resume
+      expect(store.getState().currentArmorBars['opp-O1']).toBe(0); // A1 bunker-busted
+      // A2 resolves next (its own roll) after A1's dwell.
+      expect(store.getState().pendingCombatQueue).toBeNull();
+      vi.advanceTimersByTime(OUTCOME_POPUP_MS + ATTACK_GAP_MS + DICE_ROLL_MS + DICE_HOLD_MS);
+      expect(store.getState().currentHp['opp-O2']).toBe(240); // A2's 60 landed on resume
+    } finally {
+      rnd.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Sequential Resolution: immediate elimination + retarget (spec §7)', () => {
+  // Roll 2 = a normal hit; O1 sits at 1 HP so A1's first attack kills it.
+  const KILL = RESOLUTION_ROLL_DELAY_MS + DICE_ROLL_MS + DICE_HOLD_MS;
+  const NEXT = OUTCOME_POPUP_MS + GRAVEYARD_TRAVEL_MS + ATTACK_GAP_MS;
+  function twoOnOne(withO2: boolean) {
+    const base = createInitialState();
+    const o1 = withOpponent(base, 'O1');
+    const o2 = withOpponent(base, 'O2');
+    return createGameStore({
+      ...base,
+      phase: 'battle',
+      board: { ...base.board, A1: 'card-hero-6', A2: 'card-hero-7' },
+      attackTargets: { A1: 'O1', A2: 'O1' },
+      opponentBoard: { ...base.opponentBoard, O1: 'opp-O1', ...(withO2 ? { O2: 'opp-O2' } : {}) },
+      opponentCards: { ...o1.opponentCards, ...(withO2 ? o2.opponentCards : {}) },
+      currentHp: { 'opp-O1': 1 },
+    });
+  }
+
+  it('removes and scores a fallen Hero before the next attack, then asks the next attacker to retarget', () => {
+    vi.useFakeTimers();
+    const rnd = vi.spyOn(Math, 'random').mockReturnValue(0.05);
+    try {
+      const store = twoOnOne(true);
+      store.getState().advancePhase();
+      vi.advanceTimersByTime(KILL + OUTCOME_POPUP_MS);
+      // Eliminated + scored immediately, mid-Resolution.
+      expect(store.getState().phase).toBe('resolution');
+      expect(store.getState().opponentBoard.O1).toBeNull();
+      expect(store.getState().opponentGraveyard).toContain('opp-O1');
+      vi.advanceTimersByTime(GRAVEYARD_TRAVEL_MS + ATTACK_GAP_MS);
+      expect(store.getState().retargetPrompt).toEqual({ sourceSlot: 'A2' });
+      expect(store.getState().targeting).toBe('A2');
+      expect(store.getState().resolutionRolls).toEqual({}); // no roll until a target is confirmed
+
+      store.getState().assignTarget('O2');
+      expect(store.getState().retargetPrompt).toBeNull();
+      expect(store.getState().attackTargets.A2).toBe('O2');
+      expect(Object.keys(store.getState().resolutionRolls)).toEqual(['A2']);
+      vi.advanceTimersByTime(DICE_ROLL_MS + DICE_HOLD_MS);
+      expect(store.getState().currentHp['opp-O2']).toBeLessThan(4000);
+    } finally {
+      rnd.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('standing down spends the attack and moves on', () => {
+    vi.useFakeTimers();
+    const rnd = vi.spyOn(Math, 'random').mockReturnValue(0.05);
+    try {
+      const store = twoOnOne(true);
+      store.getState().advancePhase();
+      vi.advanceTimersByTime(KILL + NEXT);
+      expect(store.getState().retargetPrompt).not.toBeNull();
+      store.getState().standDown();
+      vi.advanceTimersByTime(ATTACK_GAP_MS);
+      expect(store.getState().phase).toBe('end');
+      expect(store.getState().currentHp['opp-O2']).toBeUndefined();
+    } finally {
+      rnd.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('an attack with no legal target left fizzles', () => {
+    vi.useFakeTimers();
+    const rnd = vi.spyOn(Math, 'random').mockReturnValue(0.05);
+    try {
+      const store = twoOnOne(false);
+      store.getState().advancePhase();
+      vi.advanceTimersByTime(KILL + NEXT);
+      expect(store.getState().retargetPrompt).toBeNull();
+      expect(store.getState().phase).toBe('end');
+      expect(store.getState().lastRolls.A2).toBeUndefined(); // never rolled
+    } finally {
+      rnd.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  /** Hand the turn to the CPU and run it up to its Resolution. */
+  function toCpuResolution(extra: Partial<GameState>) {
+    const base = createInitialState();
+    const o1 = withOpponent(base, 'O1');
+    const o2 = withOpponent(base, 'O2', { dmg: 100 });
+    const store = createGameStore({
+      ...base,
+      phase: 'battle',
+      opponentBoard: { ...base.opponentBoard, O1: 'opp-O1', O2: 'opp-O2' },
+      opponentCards: { ...o1.opponentCards, ...o2.opponentCards },
+      opponentHand: [],
+      opponentDeck: [],
+      ...extra,
+    });
+    store.getState().advancePhase();
+    vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS + 400 + END_PHASE_DWELL_MS + 20);
+    vi.advanceTimersByTime(OPP_PHASE_STEP_MS * 2 + OPP_MAIN_DURATION_MS + 20);
+    expect(store.getState().phase).toBe('resolution');
+    return store;
+  }
+
+  it('the CPU auto-retargets the lowest-HP legal Hero when its target already fell', () => {
+    vi.useFakeTimers();
+    const rnd = vi.spyOn(Math, 'random').mockReturnValue(0.05);
+    try {
+      // Easy: O1 -> A1 (same column); O2 has no same-column Hero, picks A1 too.
+      const store = toCpuResolution({
+        board: { ...createInitialState().board, A1: 'card-hero-6', A3: 'card-hero-7' },
+        currentHp: { 'card-hero-6': 1, 'card-hero-7': 1 },
+      });
+      expect(store.getState().oppAttackTargets).toEqual({ O1: 'A1', O2: 'A1' });
+      vi.advanceTimersByTime(KILL + OUTCOME_POPUP_MS);
+      expect(store.getState().board.A1).toBeNull();
+      expect(store.getState().points.opponent).toBeGreaterThan(0);
+      vi.advanceTimersByTime(GRAVEYARD_TRAVEL_MS + ATTACK_GAP_MS);
+      expect(store.getState().oppAttackTargets.O2).toBe('A3');
+      vi.advanceTimersByTime(RETARGET_PAUSE_MS + DICE_ROLL_MS + DICE_HOLD_MS + OUTCOME_POPUP_MS);
+      expect(store.getState().board.A3).toBeNull();
+    } finally {
+      rnd.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('a Normal/Hard CPU orders its attacks weakest hitter first, biggest hitter last', () => {
+    vi.useFakeTimers();
+    const rnd = vi.spyOn(Math, 'random').mockReturnValue(0.05);
+    try {
+      const store = toCpuResolution({
+        difficulty: 'hard',
+        board: { ...createInitialState().board, A1: 'card-hero-6', A2: 'card-hero-7' },
+      });
+      // O2 (dmg 100) swings before O1 (dmg 1600).
+      expect(Object.keys(store.getState().oppAttackTargets)).toEqual(['O2', 'O1']);
     } finally {
       rnd.mockRestore();
       vi.useRealTimers();

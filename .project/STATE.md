@@ -30,7 +30,7 @@
   - Shared side-agnostic engines, so a card behaves the same for either side: spells (`spellEngine`), On-Set triggers (`onSetEngine`), activated abilities (`activationEngine`) and combat hooks (`combatHooks`).
   - Battle-phase Ability cards, and the rule that Equipment needs a linked Hero.
 - **[Unreleased]:**
-  - **Graphics: Standard/High** toggle (High adds bloom); **Motion: Full/Reduced** toggle.
+  - **Graphics: Performance/Standard/High** toggle (Performance drops shadows for frame rate; High adds bloom); **Motion: Full/Reduced** toggle.
   - **Dice change** (PR #11):
     - A miss deals half damage minus Armor (being replaced by per-Hero Miss DMG, #10).
     - An Armor Bar soaks a miss without breaking.
@@ -48,6 +48,7 @@
   - Battle targeting UX: reticles, attack arcs, attacker chips and a ready HUD.
   - A flashing gold rim on cards you can play now, plus hover tilt and glare.
   - A full-width turn-change sweep.
+  - **Sequential Resolution** (PR #17): attacks resolve one at a time in declaration order (#1/#2/#3 badges on attackers). Eliminations and scoring happen right away. An attacker whose target already fell retargets or Stands down. The CPU orders its attacks weakest-first on Normal/Hard and auto-retargets. Keeping 1 material Equipment on a Replen / Commit Set is now a separate Keep / Skip step.
   - Abilities for catalog cards outside the two decklists (10x Scope, Wind Adjustments, Armor Piercing Rounds, Thermal Recon Drone, Deployable Cover, Battlefield Scavenge, Forward Intel, and others).
 
 ### Known gaps

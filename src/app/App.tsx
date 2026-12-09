@@ -9,6 +9,7 @@ import { AbilityTargetModal, OnSetChoiceModal, OpponentRevealModal, SpellChoiceM
 import { AbilityPromptModal } from '../ui/AbilityPromptModal';
 import { CounterPromptModal } from '../ui/CounterPromptModal';
 import { CombatPromptModal } from '../ui/CombatPromptModal';
+import { RetargetBanner } from '../ui/RetargetBanner';
 import { SummonSlotPrompt } from '../ui/SummonSlotPrompt';
 import { TurnHud } from '../ui/TurnHud';
 import { PhaseBanner } from '../ui/PhaseBanner';
@@ -69,6 +70,7 @@ export function App() {
       <AbilityPromptModal />
       <CounterPromptModal />
       <CombatPromptModal />
+      <RetargetBanner />
       <SummonSlotPrompt />
       <MulliganModal />
       <CoinFlip />

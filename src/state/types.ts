@@ -565,6 +565,12 @@ export interface GameState {
   /** The attacker A-slots still to resolve after a Bunker Busting pause, or null
    *  when Resolution is not mid-pause. Consumed by `resolveCombatPrompt`. */
   pendingCombatQueue: SlotId[] | null;
+  /** Resolution paused because this attacker's declared target was destroyed
+   *  by an earlier attack: the player picks a new legal target (assignTarget)
+   *  or stands down. The rest of the queue waits in `pendingCombatQueue`. */
+  retargetPrompt: { sourceSlot: SlotId } | null;
+  /** The attacker (either side's slot) currently resolving its attack, or null. */
+  activeAttacker: string | null;
   /** An in-progress level-3 tribute summon awaiting material selection, or null.
    * While set, the material-selection modal is open and the card sits in hand. */
   pendingTribute: PendingTribute | null;

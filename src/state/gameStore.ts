@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Card, CardId, CardType, DeckId, DeckHold, DiceState, Difficulty, FieldHold, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
+import type { Card, CardId, CardType, DeckId, DeckHold, Difficulty, FieldHold, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { createFxQueue, type FxQueue } from './fxQueue';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createDeckState, createInitialState, OPENING_HAND_SIZE, otherDeck, PLAYABLE_DECKS } from './cardData';
@@ -128,6 +128,10 @@ export const RESOLUTION_ROLL_DELAY_MS = 1700;
 /** How long (ms) the outcome-announcement pop-up (HIT / MISS / FUMBLE /
  * CRITICAL) stays above each attacker's stat plate after the dice vanish. */
 export const OUTCOME_POPUP_MS = 1600;
+/** Pause between one resolved attack and the next attack's roll. */
+export const ATTACK_GAP_MS = 350;
+/** CPU retarget: hold on the redrawn arrow before rolling. */
+export const RETARGET_PAUSE_MS = 700;
 /** How long (ms) to hold in Resolution after doomed cards leave for the
  * graveyard, so their travel animation lands before the End banner starts.
  * Only applied when at least one card was destroyed this Resolution. */
@@ -373,6 +377,9 @@ export interface GameActions {
   assignTarget: (oppSlot: OppSlotId, weapon?: boolean) => void;
   /** Cancel the in-progress aim without assigning a target (Battle phase). */
   cancelTargeting: () => void;
+  /** Mid-Resolution: the retargeting attacker declines to pick a new target.
+   *  The attack is spent and Resolution moves on. */
+  standDown: () => void;
   /** Update the live board-plane point the aiming arrow follows (Battle phase,
    * while aiming). Ignored when nothing is aiming. */
   setAimPoint: (point: Vec3) => void;
@@ -786,12 +793,6 @@ export function createGameStore(
         });
       };
 
-      /**
-       * After every attacker's hit has landed, dwell on the pop-ups, then clear
-       * the dice/pop-ups and remove any opponent at 0 HP (springing it to the
-       * opponent graveyard with its linked C-card), and finally advance to End.
-       * Mirrors the original tail of the Resolution step.
-       */
       /** Round model: after Resolution, return to Battle while a Hero still has
        *  an attack left and something is targetable. */
       const playerHasAnotherRound = () => {
@@ -803,98 +804,145 @@ export function createGameStore(
         return ready && legalTargets(s, 'opponent').length > 0;
       };
 
-      const settleResolution = () => {
+      /** Send every opponent Hero at 0 HP (with its linked C-card) to the
+       *  opponent Graveyard and score it. Returns whether any fell. */
+      const removeDeadOpponentHeroes = (): boolean => {
+        let destroyedAny = false;
+        let gained = 0;
+        set((s) => {
+          const opponentBoard = { ...s.opponentBoard };
+          const opponentCBoard = { ...s.opponentCBoard };
+          const opponentGraveyard = [...s.opponentGraveyard];
+          const currentHp = { ...s.currentHp };
+          const currentArmorBars = { ...s.currentArmorBars };
+          for (const slot of OPP_SLOT_IDS) {
+            const oppId = opponentBoard[slot];
+            if (!oppId || (currentHp[oppId] ?? Infinity) > 0) continue;
+            destroyedAny = true;
+            gained += s.opponentCards[oppId]?.level ?? 0;
+            opponentBoard[slot] = null;
+            opponentGraveyard.push(oppId);
+            delete currentHp[oppId];
+            delete currentArmorBars[oppId];
+            const ocSlot = `OC${slot[1]}` as OppCSlotId;
+            const ocId = opponentCBoard[ocSlot];
+            if (ocId) {
+              opponentCBoard[ocSlot] = null;
+              opponentGraveyard.push(ocId);
+            }
+          }
+          return destroyedAny
+            ? { destroying: [], opponentBoard, opponentCBoard, opponentGraveyard, currentHp, currentArmorBars }
+            : { destroying: [] };
+        });
+        if (destroyedAny) awardPoints('player', gained);
+        return destroyedAny;
+      };
+
+      /** Every attack has resolved: back to Battle for extra attacks, else End. */
+      const finishPlayerResolution = () => {
+        if (get().phase !== 'resolution') return;
+        set({ activeAttacker: null, outcomePopups: {}, damagePopups: {}, resolutionRolls: {}, resolutionResults: {} });
+        if (playerHasAnotherRound()) {
+          set({ notice: makeNotice('Additional attacks available — Battle Phase') });
+          goToPhase('battle');
+        } else {
+          goToPhase('end');
+        }
+      };
+
+      /** Legal new targets for `src` after its declared target fell. */
+      const playerRetargets = (s: GameState, src: SlotId): OppSlotId[] =>
+        (legalTargets(s, 'opponent') as OppSlotId[]).filter((o) => targetLegality(s, src, o).ok);
+
+      /**
+       * Sequential Resolution (spec §7): attacks resolve ONE AT A TIME in the
+       * order they were declared — roll, HIT/MISS, damage, then any Hero at 0 HP
+       * is removed and scored immediately before the next attack starts. If an
+       * attack's target already fell, Resolution pauses on `retargetPrompt` so
+       * the player can pick a new legal target or stand down (the attack is
+       * spent either way); with no legal target left it fizzles.
+       */
+      const runPlayerAttacks = (queue: SlotId[]): void => {
+        const s = get();
+        if (s.phase !== 'resolution' || s.winner) return;
+        if (queue.length === 0) return finishPlayerResolution();
+        const [src, ...rest] = queue;
+        if (!s.board[src] || !(src in s.attackTargets)) return runPlayerAttacks(rest);
+        const tgt = s.attackTargets[src] as OppSlotId | null | undefined;
+        if (!tgt || !s.opponentBoard[tgt]) {
+          const name = s.cardsById[s.board[src]!]?.name ?? 'Attacker';
+          if (s.weaponStrikes[src] || playerRetargets(s, src).length === 0) {
+            set({ notice: makeNotice(`${name}'s attack fizzles — no target`) });
+            return runPlayerAttacks(rest);
+          }
+          set({
+            activeAttacker: src,
+            retargetPrompt: { sourceSlot: src },
+            pendingCombatQueue: rest,
+            targeting: src,
+            aimPoint: null,
+            notice: makeNotice(`${name}'s target fell — choose a new target or stand down`),
+          });
+          return;
+        }
+        rollPlayerAttack(src, rest);
+      };
+
+      /** Roll, settle and land ONE attacker's strike, then continue the queue. */
+      const rollPlayerAttack = (src: SlotId, rest: SlotId[]) => {
+        const value = 1 + Math.floor(Math.random() * DICE_SIDES);
+        set((s) => ({
+          activeAttacker: src,
+          outcomePopups: {},
+          damagePopups: {},
+          resolutionResults: {},
+          resolutionRolls: { [src]: { value, rolling: true } },
+          lastRolls: { ...s.lastRolls, [src]: value },
+        }));
         setTimeout(() => {
           if (get().phase !== 'resolution') return;
-          let destroyedAny = false;
-          let gained = 0;
           set((s) => {
-            const opponentBoard = { ...s.opponentBoard };
-            const opponentCBoard = { ...s.opponentCBoard };
-            const opponentGraveyard = [...s.opponentGraveyard];
-            const currentHp = { ...s.currentHp };
-            const currentArmorBars = { ...s.currentArmorBars };
-            for (const slot of OPP_SLOT_IDS) {
-              const oppId = opponentBoard[slot];
-              if (!oppId || (currentHp[oppId] ?? Infinity) > 0) continue;
-              destroyedAny = true;
-              gained += s.opponentCards[oppId]?.level ?? 0;
-              opponentBoard[slot] = null;
-              opponentGraveyard.push(oppId);
-              delete currentHp[oppId];
-              delete currentArmorBars[oppId];
-              const ocSlot = `OC${slot[1]}` as OppCSlotId;
-              const ocId = opponentCBoard[ocSlot];
-              if (ocId) {
-                opponentCBoard[ocSlot] = null;
-                opponentGraveyard.push(ocId);
-              }
-            }
-            return {
-              outcomePopups: {},
-              damagePopups: {},
-              resolutionRolls: {},
-              resolutionResults: {},
-              destroying: [],
-              opponentBoard,
-              opponentCBoard,
-              opponentGraveyard,
-              currentHp,
-              currentArmorBars,
-            };
+            const eff = effectiveStats(s, src);
+            const attackerId = s.board[src];
+            const special = isSpecialHero(attackerId ? s.cardsById[attackerId] : undefined);
+            const penalty = attackerId ? echoLeadPenalty(s, 'player', src, s.attacksMade[attackerId] ?? 0) : 0;
+            const tgt = s.attackTargets[src];
+            const tgtId = tgt ? s.opponentBoard[tgt] : null;
+            const holo = tgtId ? holoMarkAcc(s, 'player', tgtId) : 0;
+            const result = resolveRoll(value, eff.dmg.value, eff.acc.value + penalty + holo, special, eff.missDmg.value);
+            return { resolutionRolls: { [src]: { value, rolling: false } }, resolutionResults: { [src]: result } };
           });
-          awardPoints('player', gained);
-          const after = () => {
-            if (get().phase !== 'resolution') return;
-            if (playerHasAnotherRound()) {
-              set({ notice: makeNotice('Additional attacks available — Battle Phase') });
-              goToPhase('battle');
-            } else {
-              goToPhase('end');
-            }
-          };
-          if (destroyedAny) setTimeout(after, GRAVEYARD_TRAVEL_MS);
-          else after();
-        }, OUTCOME_POPUP_MS);
+        }, DICE_ROLL_MS);
+        setTimeout(() => {
+          if (get().phase !== 'resolution') return;
+          set((s) => ({ outcomePopups: { ...s.resolutionResults } }));
+          landPlayerAttack(src, rest);
+        }, DICE_ROLL_MS + DICE_HOLD_MS);
       };
 
       /**
-       * Resolve the queued attackers IN ORDER. For each landing hit, if the
-       * attacker is a Snow Viper-type Hero whose Bunker Busting Round is available
-       * (unused this turn, target still has ≥1 Armor Bar) AND Hidden Finisher
-       * would NOT already eliminate the target, PAUSE: commit progress so far,
-       * stash the remaining attackers in `pendingCombatQueue`, and raise
-       * `combatPrompt` for a yes/no. `resolveCombatPrompt` resumes by re-entering
-       * with the stashed queue. When the queue empties, settle Resolution.
+       * Land the settled strike. Snow Viper's Bunker Busting Round (available,
+       * target still barred, no instant finisher) PAUSES on `combatPrompt`;
+       * `resolveCombatPrompt` resumes via `afterPlayerAttack`.
        */
-      const advanceCombatQueue = (queue: SlotId[]) => {
-        if (get().phase !== 'resolution') return;
-        for (let i = 0; i < queue.length; i++) {
-          const src = queue[i];
-          const s = get();
-          const result = s.resolutionResults[src];
-          if (!result || result.outcome === 'fumble') continue;
-          const targetSlot = s.attackTargets[src] as OppSlotId | null | undefined;
-          if (!targetSlot) continue;
-          const oppId = s.opponentBoard[targetSlot];
-          if (!oppId) continue;
-          if (s.weaponStrikes[src]) {
-            applyCombatHit(src, false);
-            continue;
-          }
+      const landPlayerAttack = (src: SlotId, rest: SlotId[]) => {
+        const s = get();
+        const result = s.resolutionResults[src];
+        const targetSlot = s.attackTargets[src] as OppSlotId | null | undefined;
+        const oppId = targetSlot ? s.opponentBoard[targetSlot] : null;
+        if (result && isHit(result.outcome) && targetSlot && oppId && !s.weaponStrikes[src]) {
           const srcId = s.board[src] ?? undefined;
           const srcCard = srcId ? s.cardsById[srcId] : undefined;
           const eqId = s.board[linkedCSlot(src)];
           const combat = combatHitAbilities(srcCard, eqId ? s.cardsById[eqId] : undefined);
-          const defCard = s.opponentCards[oppId];
           const cur = s.currentHp[oppId] ?? opponentEffectiveStats(s, targetSlot).hp.value;
           const bars = heroBars(s, 'opponent', targetSlot);
           // An instant elimination takes precedence: if it fires, no bunker prompt.
-          const finisher = finisherEliminates(combat, defCard, { outcome: result.outcome, currentHp: cur, bars });
-          if (!finisher && isHit(result.outcome) && combat.breakAllArmorBars && srcId) {
+          const finisher = finisherEliminates(combat, s.opponentCards[oppId], { outcome: result.outcome, currentHp: cur, bars });
+          if (!finisher && combat.breakAllArmorBars && srcId && bars >= 1) {
             const used = s.usedActivatedAbilities[srcId] ?? [];
-            const already = used.includes(combat.breakAllArmorBars.name);
-            if (bars >= 1 && !already) {
+            if (!used.includes(combat.breakAllArmorBars.name)) {
               set({
                 combatPrompt: {
                   sourceSlot: src,
@@ -903,27 +951,34 @@ export function createGameStore(
                   targetCardId: oppId,
                   abilityName: combat.breakAllArmorBars.name,
                 },
-                pendingCombatQueue: queue.slice(i + 1),
+                pendingCombatQueue: rest,
               });
               return;
             }
           }
-          applyCombatHit(src, false);
         }
-        settleResolution();
+        applyCombatHit(src, false);
+        afterPlayerAttack(rest);
+      };
+
+      /** Dwell on this attack's pop-ups, remove + score any fallen Hero, then
+       *  move on to the next attack. */
+      const afterPlayerAttack = (rest: SlotId[]) => {
+        setTimeout(() => {
+          if (get().phase !== 'resolution') return;
+          const fell = removeDeadOpponentHeroes();
+          set({ outcomePopups: {}, damagePopups: {}, resolutionRolls: {} });
+          setTimeout(() => runPlayerAttacks(rest), (fell ? GRAVEYARD_TRAVEL_MS : 0) + ATTACK_GAP_MS);
+        }, OUTCOME_POPUP_MS);
       };
 
       /**
-       * Resolution-phase roll (fires on ENTERING Resolution): for every declared
-       * attacker A-slot, roll a D20 simultaneously. The dice wait for the
-       * "Resolution Phase" banner to slide off screen (RESOLUTION_ROLL_DELAY_MS)
-       * before they start tumbling. Values are picked when the roll begins and
-       * absorbed into `lastRolls`; the dice tumble over each card's A/C area,
-       * settle, then the phase auto-advances to End. With no attackers it just
-       * moves on after the banner clears.
+       * Resolution-phase entry: spend each declared attack (bookkeeping), wait
+       * for the banner to clear, then resolve the attacks one by one in
+       * declaration order (`attackTargets` insertion order).
        */
       const beginResolution = () => {
-        set({ outcomePopups: {}, resolutionRolls: {}, resolutionResults: {}, damagePopups: {} });
+        set({ outcomePopups: {}, resolutionRolls: {}, resolutionResults: {}, damagePopups: {}, activeAttacker: null });
         const sources = Object.keys(get().attackTargets) as SlotId[];
         set((s) => {
           const attacksMade = { ...s.attacksMade };
@@ -950,49 +1005,7 @@ export function createGameStore(
           }, RESOLUTION_ROLL_DELAY_MS + 300);
           return;
         }
-        setTimeout(() => {
-          if (get().phase !== 'resolution') return;
-          const rolls: Record<string, DiceState> = {};
-          const values: Record<string, number> = {};
-          for (const slot of sources) {
-            const value = 1 + Math.floor(Math.random() * DICE_SIDES);
-            rolls[slot] = { value, rolling: true };
-            values[slot] = value;
-          }
-          set((s) => ({ resolutionRolls: rolls, lastRolls: { ...s.lastRolls, ...values } }));
-          setTimeout(() => {
-            set((s) => {
-              const settled: Record<string, DiceState> = {};
-              const results: Record<string, RollResult> = {};
-              for (const k of Object.keys(s.resolutionRolls)) {
-                const value = s.resolutionRolls[k].value;
-                settled[k] = { value, rolling: false };
-                // Resolve the roll against the attacker's EFFECTIVE stats (base
-                // DMG/ACC + auras and buffs) into an outcome + damage.
-                const eff = effectiveStats(s, k as SlotId);
-                const attackerId = s.board[k as SlotId];
-                const special = isSpecialHero(attackerId ? s.cardsById[attackerId] : undefined);
-                const penalty = attackerId
-                  ? echoLeadPenalty(s, 'player', k as SlotId, s.attacksMade[attackerId] ?? 0)
-                  : 0;
-                const tgt = s.attackTargets[k as SlotId];
-                const tgtId = tgt ? s.opponentBoard[tgt] : null;
-                const holo = tgtId ? holoMarkAcc(s, 'player', tgtId) : 0;
-                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + penalty + holo, special, eff.missDmg.value);
-              }
-              return { resolutionRolls: settled, resolutionResults: results };
-            });
-          }, DICE_ROLL_MS);
-          setTimeout(() => {
-            if (get().phase !== 'resolution') return;
-            // Reveal every attacker's HIT/MISS word (over YOUR cards) at once, then
-            // land the damage on the OPPONENT one attacker at a time. Sequencing the
-            // hits lets Armor Bars deplete per hit AND lets Snow Viper's Bunker
-            // Busting PAUSE the loop for a yes/no prompt (see advanceCombatQueue).
-            set((s) => ({ outcomePopups: { ...s.resolutionResults } }));
-            advanceCombatQueue(Object.keys(get().attackTargets) as SlotId[]);
-          }, DICE_ROLL_MS + DICE_HOLD_MS);
-        }, RESOLUTION_ROLL_DELAY_MS);
+        setTimeout(() => runPlayerAttacks(sources), RESOLUTION_ROLL_DELAY_MS);
       };
 
       /**
@@ -1013,6 +1026,8 @@ export function createGameStore(
           abilityPrompt: null,
           combatPrompt: null,
           pendingCombatQueue: null,
+          retargetPrompt: null,
+          activeAttacker: null,
           // Leaving Resolution for End consumes the attack declaration. The dice
           // + results linger with the outcome pop-up and clear together after it.
           ...(next === 'end' || next === 'battle'
@@ -1101,7 +1116,18 @@ export function createGameStore(
               oppWeaponStrikes[a.slot] = true;
             }
           }
-          return { oppAttackTargets: plan, oppWeaponStrikes };
+          // Attack ORDER is tactical (spec §7): attacks resolve one at a time, so
+          // the weakest hitters go first to strip Armor Bars and soften targets,
+          // and the biggest hitter swings last to finish (or retarget if its
+          // target already fell). Easy keeps the planner's order.
+          const ordered: GameState['oppAttackTargets'] = {};
+          const order = Object.keys(plan) as OppSlotId[];
+          if (cpuDifficulty() !== 'easy') {
+            const dmgOf = (o: OppSlotId) => attackers.find((a) => a.slot === o)?.dmg ?? 0;
+            order.sort((x, y) => dmgOf(x) - dmgOf(y));
+          }
+          for (const o of order) ordered[o] = plan[o];
+          return { oppAttackTargets: ordered, oppWeaponStrikes };
         });
 
       /** CPU round model: another Battle round while a Hero has attacks left. */
@@ -1241,7 +1267,7 @@ export function createGameStore(
        * pop-ups clear, control returns to the player.
        */
       const beginOpponentResolution = () => {
-        set({ oppOutcomePopups: {}, oppResolutionRolls: {}, oppResolutionResults: {}, oppDamagePopups: {} });
+        set({ oppOutcomePopups: {}, oppResolutionRolls: {}, oppResolutionResults: {}, oppDamagePopups: {}, activeAttacker: null });
         const sources = Object.keys(get().oppAttackTargets) as OppSlotId[];
         if (sources.length === 0) {
           setTimeout(() => finishOpponentTurn(), RESOLUTION_ROLL_DELAY_MS + 300);
@@ -1266,203 +1292,236 @@ export function createGameStore(
           }
           return { attacksMade, bonusAttacks, pinnedTargets, usedActivatedAbilities };
         });
+        setTimeout(() => runOppAttacks(sources), RESOLUTION_ROLL_DELAY_MS);
+      };
+
+      /** CPU retarget after its declared target fell: the lowest-HP legal
+       *  player Hero this attacker may strike, or null (the attack fizzles). */
+      const cpuRetarget = (s: GameState, src: OppSlotId): SlotId | null => {
+        const options = (legalTargets(s, 'player') as SlotId[]).filter(
+          (t) => s.board[t] && highGroundAllows(s, 'player', t, src),
+        );
+        const hp = (t: SlotId) => s.currentHp[s.board[t]!] ?? effectiveStats(s, t).hp.value;
+        return options.sort((x, y) => hp(x) - hp(y))[0] ?? null;
+      };
+
+      /** CPU mirror of `runPlayerAttacks`: one attack at a time, immediate
+       *  removal + scoring, automatic retarget when a target already fell. */
+      const runOppAttacks = (queue: OppSlotId[]): void => {
+        const s = get();
+        if (!oppActive() || s.winner) return;
+        if (queue.length === 0) {
+          set({ activeAttacker: null, oppOutcomePopups: {}, oppDamagePopups: {}, oppResolutionRolls: {}, oppResolutionResults: {} });
+          afterOppResolution();
+          return;
+        }
+        const [src, ...rest] = queue;
+        if (!s.opponentBoard[src] || !(src in s.oppAttackTargets)) return runOppAttacks(rest);
+        const tgt = s.oppAttackTargets[src];
+        if (!tgt || !s.board[tgt]) {
+          const name = s.opponentCards[s.opponentBoard[src]!]?.name ?? 'Attacker';
+          const alt = s.oppWeaponStrikes[src] ? null : cpuRetarget(s, src);
+          if (!alt) {
+            set({ notice: makeNotice(`CPU ${name}'s attack fizzles — no target`) });
+            return runOppAttacks(rest);
+          }
+          set({
+            activeAttacker: src,
+            oppAttackTargets: { ...s.oppAttackTargets, [src]: alt },
+            notice: makeNotice(`CPU ${name} retargets ${s.cardsById[s.board[alt]!]?.name ?? 'a Hero'}`),
+          });
+          setTimeout(() => oppActive() && rollOppAttack(src, rest), RETARGET_PAUSE_MS);
+          return;
+        }
+        rollOppAttack(src, rest);
+      };
+
+      /** Roll, settle and land ONE CPU attacker's strike on the player. */
+      const rollOppAttack = (src: OppSlotId, rest: OppSlotId[]) => {
+        const value = 1 + Math.floor(Math.random() * DICE_SIDES);
+        set((s) => ({
+          activeAttacker: src,
+          oppOutcomePopups: {},
+          oppDamagePopups: {},
+          oppResolutionResults: {},
+          oppResolutionRolls: { [src]: { value, rolling: true } },
+          lastRolls: { ...s.lastRolls, [src]: value },
+        }));
         setTimeout(() => {
           if (!oppActive()) return;
-          const rolls: Record<string, DiceState> = {};
-          const values: Record<string, number> = {};
-          for (const slot of sources) {
-            const value = 1 + Math.floor(Math.random() * DICE_SIDES);
-            rolls[slot] = { value, rolling: true };
-            values[slot] = value;
-          }
-          set((s) => ({ oppResolutionRolls: rolls, lastRolls: { ...s.lastRolls, ...values } }));
-          setTimeout(() => {
-            set((s) => {
-              const settled: Record<string, DiceState> = {};
-              const results: Record<string, RollResult> = {};
-              for (const k of Object.keys(s.oppResolutionRolls)) {
-                const value = s.oppResolutionRolls[k].value;
-                settled[k] = { value, rolling: false };
-                const eff = opponentEffectiveStats(s, k as OppSlotId);
-                const attackerId = s.opponentBoard[k as OppSlotId];
-                const special = isSpecialHero(attackerId ? s.opponentCards[attackerId] : undefined);
-                const tgt = s.oppAttackTargets[k as OppSlotId];
-                const tgtId = tgt ? s.board[tgt] : null;
-                const holo = tgtId ? holoMarkAcc(s, 'opponent', tgtId) : 0;
-                results[k] = resolveRoll(value, eff.dmg.value, eff.acc.value + holo, special, eff.missDmg.value);
-              }
-              return { oppResolutionRolls: settled, oppResolutionResults: results };
-            });
-          }, DICE_ROLL_MS);
+          set((s) => {
+            const eff = opponentEffectiveStats(s, src);
+            const attackerId = s.opponentBoard[src];
+            const special = isSpecialHero(attackerId ? s.opponentCards[attackerId] : undefined);
+            const tgt = s.oppAttackTargets[src];
+            const tgtId = tgt ? s.board[tgt] : null;
+            const holo = tgtId ? holoMarkAcc(s, 'opponent', tgtId) : 0;
+            const result = resolveRoll(value, eff.dmg.value, eff.acc.value + holo, special, eff.missDmg.value);
+            return { oppResolutionRolls: { [src]: { value, rolling: false } }, oppResolutionResults: { [src]: result } };
+          });
+        }, DICE_ROLL_MS);
+        setTimeout(() => {
+          if (!oppActive()) return;
+          applyOppHit(src);
           setTimeout(() => {
             if (!oppActive()) return;
-            // Land the damage on the player: aggregate each opponent attacker's
-            // damage onto its player target, drain that card's HP, flag any that
-            // hit 0 for the slash FX.
-            set((s) => {
-              const popups: Record<string, RollResult> = { ...s.oppResolutionResults };
-              const currentHp = { ...s.currentHp };
-              const currentArmorBars = { ...s.currentArmorBars };
-              const oppDamagePopups: Partial<Record<SlotId, number>> = {};
-              const destroyingSet = new Set<SlotId>();
-              const counters = { ...s.counters };
-              const acc = newHitRiderAcc(s);
-              const barNotes: string[] = [];
-              let board = s.board;
-              let graveyard = s.graveyard;
-              // Resolve each opponent attacker's hit IN ORDER so Armor Bars deplete
-              // per hit (a bar absorbs one hit then breaks).
-              for (const src of Object.keys(s.oppAttackTargets) as OppSlotId[]) {
-                const result = s.oppResolutionResults[src];
-                if (!result || result.outcome === 'fumble') continue;
-                const target = s.oppAttackTargets[src] as SlotId | null;
-                if (!target) continue;
-                const pid = s.board[target];
-                if (!pid) continue;
-                const attackerId = s.opponentBoard[src];
-                const atkCard = attackerId ? s.opponentCards[attackerId] : undefined;
-                const atkEqId = s.opponentCBoard[`OC${src[1]}` as OppCSlotId];
-                const atkEq = atkEqId ? s.opponentCards[atkEqId] : undefined;
-                const combat = combatHitAbilities(atkCard, atkEq);
-                const maxHp = effectiveStats(s, target).hp.value;
-                const pierce = !!attackerId && taggedThisTurn(s, pierceTag(attackerId));
-                const armor = pierce ? 0 : heroArmor(s, 'player', target);
-                const bars = currentArmorBars[pid] ?? heroMaxBars(s, 'player', target);
-                const baseDmg = opponentEffectiveStats(s, src).dmg.value;
-                const curHp = currentHp[pid] ?? maxHp;
-                const landed = result.outcome;
-                const rider = (hpDamage: number, killed: boolean) =>
-                  attackerId &&
-                  isHit(landed) &&
-                  applyHitRiders(s, acc, { attackerId, atkCard, atkEq, targetId: pid, outcome: landed, hpDamage, killed });
-                // Disruptive Precision: the strike destroys the column's Weapon instead.
-                if (s.oppWeaponStrikes[src]) {
-                  if (!isHit(result.outcome)) continue;
-                  const cSlot = `C${target[1]}` as SlotId;
-                  const wId = board[cSlot];
-                  if (wId && s.cardsById[wId]?.subType === 'Weapon') {
-                    board = { ...board, [cSlot]: null };
-                    graveyard = [...graveyard, wId];
-                    acc.notices.push(`Disruptive Precision: ${s.cardsById[wId]?.name} destroyed`);
-                  }
-                  continue;
-                }
-                // Headhunter-style finishers eliminate outright.
-                if (finisherEliminates(combat, s.cardsById[pid], { outcome: result.outcome, currentHp: curHp, bars })) {
-                  if (curHp > 0) {
-                    currentHp[pid] = 0;
-                    oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + curHp;
-                    destroyingSet.add(target);
-                    rider(curHp, true);
-                  } else rider(0, false);
-                  continue;
-                }
-                const skipBars = pierce || ignoresArmorBars(combat, result.outcome);
-                const hit = applyArmorToHit(
-                  { bars: skipBars ? 0 : bars, armor },
-                  result.outcome,
-                  result.damage,
-                  baseDmg,
-                );
-                // Shell Up: bars still absorb the hit but aren't reduced.
-                const locked = s.armorLockTurn[pid] === s.turn;
-                if (!skipBars && !locked) currentArmorBars[pid] = hit.bars;
-                const barNote = armorBarNote(s.cardsById[pid]?.name, skipBars ? 0 : bars, hit, locked, result.outcome);
-                if (barNote) barNotes.push(barNote);
-                let hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'player', target, src));
-                hpDamage -= coverReduction(s, acc, 'player', pid, hpDamage);
-                let killed = false;
-                if (hpDamage > 0) {
-                  const cur = currentHp[pid] ?? maxHp;
-                  const next = Math.max(0, cur - hpDamage);
-                  currentHp[pid] = next;
-                  oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + hpDamage;
-                  if (next <= 0) {
-                    destroyingSet.add(target);
-                    killed = true;
-                  }
-                  // "Each time this Hero inflicts damage on an enemy Hero" counters.
-                  const ca = attackerId ? counterAbility(s.opponentCards[attackerId]) : null;
-                  if (attackerId && ca?.effect.gain === 'inflictDamage') counters[attackerId] = (counters[attackerId] ?? 0) + 1;
-                }
-                rider(hpDamage, killed);
+            const fell = removeDeadPlayerHeroes();
+            set({ oppOutcomePopups: {}, oppDamagePopups: {}, oppResolutionRolls: {} });
+            setTimeout(() => runOppAttacks(rest), (fell ? GRAVEYARD_TRAVEL_MS : 0) + ATTACK_GAP_MS);
+          }, OUTCOME_POPUP_MS);
+        }, DICE_ROLL_MS + DICE_HOLD_MS);
+      };
+
+      /** Land one settled CPU strike: armor math, finishers, riders. */
+      const applyOppHit = (src: OppSlotId) =>
+        set((s) => {
+          const popups: Record<string, RollResult> = { ...s.oppResolutionResults };
+          const currentHp = { ...s.currentHp };
+          const currentArmorBars = { ...s.currentArmorBars };
+          const oppDamagePopups: Partial<Record<SlotId, number>> = {};
+          const destroyingSet = new Set<SlotId>();
+          const counters = { ...s.counters };
+          const acc = newHitRiderAcc(s);
+          const barNotes: string[] = [];
+          let board = s.board;
+          let graveyard = s.graveyard;
+          const strike = () => {
+            const result = s.oppResolutionResults[src];
+            if (!result || result.outcome === 'fumble') return;
+            const target = s.oppAttackTargets[src] as SlotId | null;
+            if (!target) return;
+            const pid = s.board[target];
+            if (!pid) return;
+            const attackerId = s.opponentBoard[src];
+            const atkCard = attackerId ? s.opponentCards[attackerId] : undefined;
+            const atkEqId = s.opponentCBoard[`OC${src[1]}` as OppCSlotId];
+            const atkEq = atkEqId ? s.opponentCards[atkEqId] : undefined;
+            const combat = combatHitAbilities(atkCard, atkEq);
+            const maxHp = effectiveStats(s, target).hp.value;
+            const pierce = !!attackerId && taggedThisTurn(s, pierceTag(attackerId));
+            const armor = pierce ? 0 : heroArmor(s, 'player', target);
+            const bars = currentArmorBars[pid] ?? heroMaxBars(s, 'player', target);
+            const baseDmg = opponentEffectiveStats(s, src).dmg.value;
+            const curHp = currentHp[pid] ?? maxHp;
+            const landed = result.outcome;
+            const rider = (hpDamage: number, killed: boolean) =>
+              attackerId &&
+              isHit(landed) &&
+              applyHitRiders(s, acc, { attackerId, atkCard, atkEq, targetId: pid, outcome: landed, hpDamage, killed });
+            // Disruptive Precision: the strike destroys the column's Weapon instead.
+            if (s.oppWeaponStrikes[src]) {
+              if (!isHit(result.outcome)) return;
+              const cSlot = `C${target[1]}` as SlotId;
+              const wId = board[cSlot];
+              if (wId && s.cardsById[wId]?.subType === 'Weapon') {
+                board = { ...board, [cSlot]: null };
+                graveyard = [...graveyard, wId];
+                acc.notices.push(`Disruptive Precision: ${s.cardsById[wId]?.name} destroyed`);
               }
-              const riders = hitRiderPatch({ ...s, board, graveyard }, acc, 'player');
-              return {
+              return;
+            }
+            // Headhunter-style finishers eliminate outright.
+            if (finisherEliminates(combat, s.cardsById[pid], { outcome: result.outcome, currentHp: curHp, bars })) {
+              if (curHp > 0) {
+                currentHp[pid] = 0;
+                oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + curHp;
+                destroyingSet.add(target);
+                rider(curHp, true);
+              } else rider(0, false);
+              return;
+            }
+            const skipBars = pierce || ignoresArmorBars(combat, result.outcome);
+            const hit = applyArmorToHit({ bars: skipBars ? 0 : bars, armor }, result.outcome, result.damage, baseDmg);
+            // Shell Up: bars still absorb the hit but aren't reduced.
+            const locked = s.armorLockTurn[pid] === s.turn;
+            if (!skipBars && !locked) currentArmorBars[pid] = hit.bars;
+            const barNote = armorBarNote(s.cardsById[pid]?.name, skipBars ? 0 : bars, hit, locked, result.outcome);
+            if (barNote) barNotes.push(barNote);
+            let hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'player', target, src));
+            hpDamage -= coverReduction(s, acc, 'player', pid, hpDamage);
+            let killed = false;
+            if (hpDamage > 0) {
+              const next = Math.max(0, curHp - hpDamage);
+              currentHp[pid] = next;
+              oppDamagePopups[target] = (oppDamagePopups[target] ?? 0) + hpDamage;
+              if (next <= 0) {
+                destroyingSet.add(target);
+                killed = true;
+              }
+              // "Each time this Hero inflicts damage on an enemy Hero" counters.
+              const ca = attackerId ? counterAbility(s.opponentCards[attackerId]) : null;
+              if (attackerId && ca?.effect.gain === 'inflictDamage') counters[attackerId] = (counters[attackerId] ?? 0) + 1;
+            }
+            rider(hpDamage, killed);
+          };
+          strike();
+          const riders = hitRiderPatch({ ...s, board, graveyard }, acc, 'player');
+          return {
+            board,
+            graveyard,
+            ...riders,
+            ...(acc.notices.length
+              ? { notice: makeNotice(acc.notices[acc.notices.length - 1]) }
+              : barNotes.length
+                ? { notice: makeNotice(barNotes.join(' · ')) }
+                : {}),
+            counters,
+            oppOutcomePopups: popups,
+            oppDamagePopups,
+            currentHp,
+            currentArmorBars,
+            oppDestroying: [...destroyingSet],
+          };
+        });
+
+      /** Send every player Hero at 0 HP (with its linked C-card) to the
+       *  player's Graveyard and score it for the CPU. Returns whether any fell. */
+      const removeDeadPlayerHeroes = (): boolean => {
+        let destroyedAny = false;
+        let gained = 0;
+        set((s) => {
+          const board = { ...s.board };
+          const graveyard = [...s.graveyard];
+          const currentHp = { ...s.currentHp };
+          const currentArmorBars = { ...s.currentArmorBars };
+          const activatedStatBuffs = { ...s.activatedStatBuffs };
+          const usedActivatedAbilities = { ...s.usedActivatedAbilities };
+          const playerHeroLosses = [...s.playerHeroLosses];
+          for (const slot of ['A1', 'A2', 'A3', 'A4'] as SlotId[]) {
+            const pid = board[slot];
+            if (!pid || (currentHp[pid] ?? Infinity) > 0) continue;
+            destroyedAny = true;
+            gained += s.cardsById[pid]?.level ?? 0;
+            board[slot] = null;
+            graveyard.push(pid);
+            playerHeroLosses.push({ cardId: pid, turn: s.turn });
+            delete currentHp[pid];
+            delete currentArmorBars[pid];
+            delete activatedStatBuffs[pid];
+            delete usedActivatedAbilities[pid];
+            // The linked C-card (same column support) falls with its A-card.
+            const cSlot = `C${slot[1]}` as SlotId;
+            const cid = board[cSlot];
+            if (cid) {
+              board[cSlot] = null;
+              graveyard.push(cid);
+            }
+          }
+          return destroyedAny
+            ? {
+                oppDestroying: [],
                 board,
                 graveyard,
-                ...riders,
-                ...(acc.notices.length
-                  ? { notice: makeNotice(acc.notices[acc.notices.length - 1]) }
-                  : barNotes.length
-                    ? { notice: makeNotice(barNotes.join(' · ')) }
-                    : {}),
-                counters,
-                oppOutcomePopups: popups,
-                oppDamagePopups,
                 currentHp,
                 currentArmorBars,
-                oppDestroying: [...destroyingSet],
-              };
-            });
-            // After the dwell, clear the dice + pop-ups and send any player card
-            // that hit 0 to the player's graveyard, THEN hand back to the player.
-            setTimeout(() => {
-              if (!oppActive()) return;
-              let destroyedAny = false;
-              let gained = 0;
-              set((s) => {
-                const board = { ...s.board };
-                const graveyard = [...s.graveyard];
-                const currentHp = { ...s.currentHp };
-                const currentArmorBars = { ...s.currentArmorBars };
-                const activatedStatBuffs = { ...s.activatedStatBuffs };
-                const usedActivatedAbilities = { ...s.usedActivatedAbilities };
-                const playerHeroLosses = [...s.playerHeroLosses];
-                for (const slot of ['A1', 'A2', 'A3', 'A4'] as SlotId[]) {
-                  const pid = board[slot];
-                  if (!pid || (currentHp[pid] ?? Infinity) > 0) continue;
-                  destroyedAny = true;
-                  gained += s.cardsById[pid]?.level ?? 0;
-                  board[slot] = null;
-                  graveyard.push(pid);
-                  playerHeroLosses.push({ cardId: pid, turn: s.turn });
-                  delete currentHp[pid];
-                  delete currentArmorBars[pid];
-                  delete activatedStatBuffs[pid];
-                  delete usedActivatedAbilities[pid];
-                  // The linked C-card (same column support) falls with its A-card.
-                  const cSlot = `C${slot[1]}` as SlotId;
-                  const cid = board[cSlot];
-                  if (cid) {
-                    board[cSlot] = null;
-                    graveyard.push(cid);
-                  }
-                }
-                return {
-                  oppOutcomePopups: {},
-                  oppDamagePopups: {},
-                  oppResolutionRolls: {},
-                  oppResolutionResults: {},
-                  oppDestroying: [],
-                  board,
-                  graveyard,
-                  currentHp,
-                  currentArmorBars,
-                  activatedStatBuffs,
-                  usedActivatedAbilities,
-                  playerHeroLosses,
-                };
-              });
-              awardPoints('opponent', gained);
-              if (destroyedAny) {
-                setTimeout(afterOppResolution, GRAVEYARD_TRAVEL_MS);
-              } else {
-                afterOppResolution();
+                activatedStatBuffs,
+                usedActivatedAbilities,
+                playerHeroLosses,
               }
-            }, OUTCOME_POPUP_MS);
-          }, DICE_ROLL_MS + DICE_HOLD_MS);
-        }, RESOLUTION_ROLL_DELAY_MS);
+            : { oppDestroying: [] };
+        });
+        if (destroyedAny) awardPoints('opponent', gained);
+        return destroyedAny;
       };
 
       /**
@@ -2641,7 +2700,7 @@ export function createGameStore(
       // Apply the paused attacker's hit (bunker-bust on accept, normal on decline),
       // then resume Resolution with the remaining attackers.
       applyCombatHit(cp.sourceSlot, accept);
-      advanceCombatQueue(rest);
+      afterPlayerAttack(rest);
     },
 
     destroyZoneA: () => {
@@ -2808,7 +2867,28 @@ export function createGameStore(
         return { targeting: slotId, attackTargets, weaponStrikes, aimPoint: null };
       }),
 
-    assignTarget: (oppSlot, weapon = false) =>
+    assignTarget: (oppSlot, weapon = false) => {
+      const rp = get().retargetPrompt;
+      if (rp) {
+        // Mid-Resolution retarget: the fallen target's attacker picks anew.
+        const s = get();
+        if (s.phase !== 'resolution' || weapon || !s.opponentBoard[oppSlot]) return;
+        const verdict = targetLegality(s, rp.sourceSlot, oppSlot);
+        if (!verdict.ok) {
+          set({ notice: makeNotice(verdict.reason) });
+          return;
+        }
+        const rest = s.pendingCombatQueue ?? [];
+        set({
+          attackTargets: { ...s.attackTargets, [rp.sourceSlot]: oppSlot },
+          retargetPrompt: null,
+          pendingCombatQueue: null,
+          targeting: null,
+          aimPoint: null,
+        });
+        rollPlayerAttack(rp.sourceSlot, rest);
+        return;
+      }
       set((s) => {
         if (s.phase !== 'battle' || !s.targeting) return s;
         if (!s.opponentBoard[oppSlot]) return s;
@@ -2832,9 +2912,19 @@ export function createGameStore(
           targeting: null,
           aimPoint: null,
         };
-      }),
+      });
+    },
 
-    cancelTargeting: () => set(() => ({ targeting: null, aimPoint: null })),
+    standDown: () => {
+      const s = get();
+      const rp = s.retargetPrompt;
+      if (!rp) return;
+      const rest = s.pendingCombatQueue ?? [];
+      set({ retargetPrompt: null, pendingCombatQueue: null, targeting: null, aimPoint: null, activeAttacker: null });
+      setTimeout(() => runPlayerAttacks(rest), ATTACK_GAP_MS);
+    },
+
+    cancelTargeting: () => set((s) => (s.retargetPrompt ? s : { targeting: null, aimPoint: null })),
 
     setAimPoint: (point) =>
       set((s) => (s.targeting ? { aimPoint: point } : s)),

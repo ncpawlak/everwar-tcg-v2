@@ -233,6 +233,13 @@ export function PointerControls() {
             press = null;
             return;
           }
+          // Mid-Resolution retarget: the declared target already fell, so the
+          // next attacker picks a new opponent Hero (or Stands down via the banner).
+          if (s.retargetPrompt) {
+            if (press.kind === 'opp' && press.oppSlot) s.assignTarget(press.oppSlot);
+            press = null;
+            return;
+          }
           // Battle-phase attack declaration by targeting:
           //  - click one of your occupied A columns to start aiming it,
           //  - then click an opponent card to lock the target (draws an arrow),

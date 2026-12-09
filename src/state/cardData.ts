@@ -608,6 +608,8 @@ export function createInitialState(
     abilityPrompt: null,
     combatPrompt: null,
     pendingCombatQueue: null,
+    retargetPrompt: null,
+    activeAttacker: null,
     pendingTribute: null,
     pendingSummon: null,
     turn: 1,

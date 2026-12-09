@@ -60,7 +60,7 @@ Each side has **12 typed slots**: four columns of A, B and C.
 - A card can only go into an **empty slot of its own type**.
 - **Linked columns:** `Cn` is linked to `An` in the same column. Equipment in `Cn` belongs to the Hero in `An`:
   - An Equipment card can only be placed in `Cn` while `An` holds a Hero, unless its own text lets it stand alone (`equipStandsAlone`). Some Equipment also only fits matching Heroes ("can only be equipped to …").
-  - When a Hero leaves the field (eliminated, or used as tribute material), its linked Equipment goes with it to the same pile. A Replen / Commit Set can keep one material's Equipment for the new Hero.
+  - When a Hero leaves the field (eliminated, or used as tribute material), its linked Equipment goes with it to the same pile. A Replen / Commit Set can keep one material's Equipment for the new Hero: after choosing materials, a second step lists their Equipment; pick 1 to keep, or Skip. The CPU keeps its best one.
   - When dragging an A or C card, hovering either slot in a column targets that card's own slot in the column. During Battle, clicking either slot of a column picks that column's Hero.
 - **Piles:** Deck, Graveyard (GY) and Replen, for each side.
 
@@ -73,7 +73,11 @@ odd turns (1, 3, 5, …) and the CPU plays the even turns. The CPU turn runs on 
 1. **Draw:** if the hand has fewer than **6** cards, draw up to 6; otherwise draw **1**. Draw then moves on to Main by itself. Drawing from an empty deck does nothing; there is no deck-out loss.
 2. **Main:** Set Heroes, equip Equipment, play Main-timing Ability cards, use activated abilities.
 3. **Battle:** declare attacks and play Battle-timing Ability cards. **The game's first turn (turn 1, whoever won the coin flip) has no Battle**: Main goes straight to End. The second side's first turn (turn 2) does have a Battle.
-4. **Resolution:** each declared attacker rolls a d20 (§8) and its hits are applied. Eliminated Heroes and their linked Equipment go to the GY, and the attacker's side scores (§9). If a Hero still has an attack left (from abilities) and there is a legal target, play goes back to Battle; otherwise it moves on to End.
+4. **Resolution:** attacks resolve **one at a time, in the order they were declared** (both video game and tabletop). Order is a tactic: for example, strip a target's Armor Bar with a weak hitter before the big hitter swings. Each attacker rolls its own d20 (§8) and its hit is applied before the next attacker rolls. A Hero reduced to 0 HP is **eliminated immediately** (it and its linked Equipment go to the GY and the attacker's side scores, §9), so later attackers see the updated field.
+   - **Retarget:** if an attacker's declared target is already gone, its controller picks a new legal target or **Stands down** (the attack is spent). With no legal target, the attack fizzles. A Disruptive Precision strike on a Weapon that is gone fizzles.
+   - The UI shows a #1/#2/#3 order badge on each attacker; the one resolving is highlighted. Re-aiming an attacker during Battle moves it to the end of the order.
+   - The CPU declares in a tactical order on Normal and Hard (weakest hitter first, biggest hitter last); Easy keeps its slot order. The CPU retargets automatically to the lowest-HP legal Hero.
+   If a Hero still has an attack left (from abilities) and there is a legal target, play goes back to Battle; otherwise it moves on to End.
 5. **End:**
    - The side that just played scores the "no Heroes" check (§9).
    - Continuous end-of-turn effects resolve.
@@ -137,7 +141,7 @@ works the same for the player and the CPU.
     - Anvil's normal hits ignore bars.
     - Tankwalker reduces damage from unarmed attackers.
     - Deployable Cover absorbs up to 40.
-- **Elimination:** a Hero at **0 HP** is eliminated at the end of Resolution. It and its linked Equipment go to its owner's GY.
+- **Elimination:** a Hero at **0 HP** is eliminated immediately after the attack that dropped it (Resolution is sequential, §7). It and its linked Equipment go to its owner's GY.
 - **HP** is tracked per card, and a Hero that is not damaged has its full effective HP. Effective stats are base stats + Equipment + auras + turn buffs and debuffs (`combatStats.ts`).
 
 ### Per-Hero Miss DMG ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10))
@@ -189,7 +193,7 @@ The CPU uses the same rules modules and card engines as the player. Difficulty s
 | Plays per turn | At most one card of each type | Fills open columns, tribute Sets, equips, casts Ability cards (up to 12 plays) | As Normal, and only tributes when the new Hero is clearly better than the materials |
 | Activated abilities | Never | Yes | Yes, with sharper value checks |
 | Equipment | First card onto the first column it fits | Best card onto the Hero it suits best | As Normal, but a Weapon goes first to a Hero Set this turn so it can attack |
-| Attacks | Same column, otherwise random | Takes a kill if it can, otherwise hits the lowest-HP target | Focus fire: strongest attackers first, kills weighted by the target's level |
+| Attacks | Same column, otherwise random | Takes a kill if it can, otherwise hits the lowest-HP target; attacks weakest hitter first | Focus fire: kills weighted by the target's level; attacks weakest hitter first, biggest last |
 
 ## 11. Presentation
 
