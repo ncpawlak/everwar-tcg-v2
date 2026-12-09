@@ -44,8 +44,8 @@ Three card families:
 - **Decks are 40 cards.** A decklist may hold **at most 1 copy of a Unique card**; building a deck with more throws an error.
 - **Playable decks:** **Echo Overwatch** (Coalition: Echo and Recon precision) and **Zero Hour** (Dictate: Zero control). The game opens on a **Start menu** with **Play** and **Configure** (§12). Play leads to deck selection, which has a Back button. The player picks a deck and the CPU plays the other. Two more lists, "Arctic Vanguard" and "Iron Dictate", exist in `cardData.ts` but aren't offered. There is no deckbuilder.
 - **Difficulty:** the player then picks **Easy**, **Normal** or **Hard** for the CPU (§10).
-- **Opening hand:** both decks are shuffled and each side gets **5 cards**. The player is offered **one mulligan**: Keep, or shuffle the hand back into the deck and draw 5 new cards. The CPU decides its own mulligan at the same moment (§10).
-- **The player always takes the first turn.**
+- **Opening:** nothing happens until both the deck and the difficulty are picked. Then both decks are **shuffled 3 times** (shown on the board), and both sides draw **5 cards** together. The player is offered **one mulligan**: Keep, or shuffle the hand back into the deck and draw 5 new cards. The CPU decides its own mulligan at the same moment (§10).
+- **Coin flip for the first turn:** after the mulligan, a coin flip (shown as an animated coin) decides who takes turn 1. Either side can go first.
 
 ## 5. Board
 
@@ -60,7 +60,7 @@ Each side has **12 typed slots**: four columns of A, B and C.
 - A card can only go into an **empty slot of its own type**.
 - **Linked columns:** `Cn` is linked to `An` in the same column. Equipment in `Cn` belongs to the Hero in `An`:
   - An Equipment card can only be placed in `Cn` while `An` holds a Hero, unless its own text lets it stand alone (`equipStandsAlone`). Some Equipment also only fits matching Heroes ("can only be equipped to …").
-  - When a Hero leaves the field (eliminated, or used as tribute material), its linked Equipment goes with it to the same pile. A Replen / Commit Set can keep one material's Equipment for the new Hero.
+  - When a Hero leaves the field (eliminated, or used as tribute material), its linked Equipment goes with it to the same pile. A Replen / Commit Set can keep one material's Equipment for the new Hero: after choosing materials, a second step lists their Equipment; pick 1 to keep, or Skip. The CPU keeps its best one.
   - When dragging an A or C card, hovering either slot in a column targets that card's own slot in the column. During Battle, clicking either slot of a column picks that column's Hero.
 - **Piles:** Deck, Graveyard (GY) and Replen, for each side.
 
@@ -72,8 +72,12 @@ odd turns (1, 3, 5, …) and the CPU plays the even turns. The CPU turn runs on 
 
 1. **Draw:** if the hand has fewer than **6** cards, draw up to 6; otherwise draw **1**. Draw then moves on to Main by itself. Drawing from an empty deck does nothing; there is no deck-out loss.
 2. **Main:** Set Heroes, equip Equipment, play Main-timing Ability cards, use activated abilities.
-3. **Battle:** declare attacks and play Battle-timing Ability cards. **The game's first turn (the player's turn 1) has no Battle**: Main goes straight to End. The CPU's first turn (turn 2) does have a Battle.
-4. **Resolution:** each declared attacker rolls a d20 (§8) and its hits are applied. Eliminated Heroes and their linked Equipment go to the GY, and the attacker's side scores (§9). If a Hero still has an attack left (from abilities) and there is a legal target, play goes back to Battle; otherwise it moves on to End.
+3. **Battle:** declare attacks and play Battle-timing Ability cards. **The game's first turn (turn 1, whoever won the coin flip) has no Battle**: Main goes straight to End. The second side's first turn (turn 2) does have a Battle.
+4. **Resolution:** attacks resolve **one at a time, in the order they were declared** (both video game and tabletop). Order is a tactic: for example, strip a target's Armor Bar with a weak hitter before the big hitter swings. Each attacker rolls its own d20 (§8) and its hit is applied before the next attacker rolls. A Hero reduced to 0 HP is **eliminated immediately** (it and its linked Equipment go to the GY and the attacker's side scores, §9), so later attackers see the updated field.
+   - **Retarget:** if an attacker's declared target is already gone, its controller picks a new legal target or **Stands down** (the attack is spent). With no legal target, the attack fizzles. A Disruptive Precision strike on a Weapon that is gone fizzles.
+   - The UI shows a #1/#2/#3 order badge on each attacker; the one resolving is highlighted. Re-aiming an attacker during Battle moves it to the end of the order.
+   - The CPU declares in a tactical order on Normal and Hard (weakest hitter first, biggest hitter last); Easy keeps its slot order. The CPU retargets automatically to the lowest-HP legal Hero.
+   If a Hero still has an attack left (from abilities) and there is a legal target, play goes back to Battle; otherwise it moves on to End.
 5. **End:**
    - The side that just played scores the "no Heroes" check (§9).
    - Continuous end-of-turn effects resolve.
@@ -114,35 +118,35 @@ works the same for the player and the CPU.
 - **Declaring attacks:** pick a Hero that is able to attack, then an enemy Hero. A target can be illegal because it is untargetable, a forced target ("must target") applies, a pinned Moonrise Ambush target applies, or a High Ground target needs a Weapon (`targetLegality.ts`). Each Hero attacks once per turn unless an ability grants more (`maxAttacks`).
 - **Dice:** one **d20** per attacker. The hit threshold is **t = ⌊ACC ÷ 10⌋** (ACC 70 hits on 7 or lower).
 
-  | Roll | Outcome | DMG multiplier | Is a Hit? |
+  | Roll | Outcome | Damage | Is a Hit? |
   |------|---------|----------------|-----------|
-  | 20 | **Crit** (always) | ×2 | Yes |
-  | exactly t, Special Hero (Level 3–4) attacking | **Crit** | ×2 | Yes |
-  | 1 | **Fumble** | ×0 | No |
-  | 2 … t | **Normal** | ×1 | Yes |
-  | above t | **Miss** | ×0.5 | No |
+  | 20 | **Crit** (always) | 2 × DMG | Yes |
+  | exactly t, Special Hero (Level 3–4) attacking | **Crit** | 2 × DMG | Yes |
+  | 1 | **Fumble** | 0 | No |
+  | 2 … t | **Normal** | DMG | Yes |
+  | above t | **Miss** | Miss DMG (see below) | No |
 
-- **Hits vs misses** (`isHit`): only normal hits and crits are **Hits**. A miss still does its half damage, but it never triggers anything that needs a Hit: on-hit riders, finishers, Bunker Busting (break all bars), Disruptive Precision weapon strikes, or bar-ignoring abilities such as Anvil's. A fumble does nothing.
+- **Hits vs misses** (`isHit`): only normal hits and crits are **Hits**. A miss still does its Miss DMG, but it never triggers anything that needs a Hit: on-hit riders, finishers, Bunker Busting (break all bars), Disruptive Precision weapon strikes, or bar-ignoring abilities such as Anvil's. A fumble does nothing.
 - **Armor** (`applyArmorToHit`), applied to each attack:
   - **Flat Armor** is subtracted from HP damage: `max(0, dmg − armor)`.
   - **Armor Bars** absorb whole attacks:
     - A **normal** hit breaks **1 bar** and deals **0** HP damage.
-    - A **miss** is soaked completely by any intact bar, which **does not break**. With no bars, the miss deals its half damage minus Armor.
+    - A **miss** is soaked completely by any intact bar, which **does not break**. With no bars, the miss deals its Miss DMG minus Armor.
     - A crit against **2+ bars** breaks **2 bars** and deals **0** HP damage.
     - A crit against **exactly 1 bar** breaks it and lets through a **normal (×1)** hit, minus Armor.
     - A crit against **0 bars** deals the full doubled damage, minus Armor.
     - A fumble changes nothing.
   - Abilities can change this:
-    - Armor Piercing Rounds ignores bars and Armor, including on a miss: the half damage goes straight to HP.
+    - Armor Piercing Rounds ignores bars and Armor, including on a miss: the Miss DMG goes straight to HP.
     - Anvil's normal hits ignore bars.
     - Tankwalker reduces damage from unarmed attackers.
     - Deployable Cover absorbs up to 40.
-- **Elimination:** a Hero at **0 HP** is eliminated at the end of Resolution. It and its linked Equipment go to its owner's GY.
+- **Elimination:** a Hero at **0 HP** is eliminated immediately after the attack that dropped it (Resolution is sequential, §7). It and its linked Equipment go to its owner's GY.
 - **HP** is tracked per card, and a Hero that is not damaged has its full effective HP. Effective stats are base stats + Equipment + auras + turn buffs and debuffs (`combatStats.ts`).
 
-### Per-Hero Miss DMG (approved rule, not implemented yet; [#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10))
+### Per-Hero Miss DMG ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10))
 
-Until this ships, `main` uses the flat ×0.5 miss in the table above.
+Implemented in `diceRules.ts` (`baseMissDmg`, `outcomeDamage`, `resolveRoll`) and `combatStats.ts` (`missLine`).
 
 - **Two damage stats.** Every Hero has a **DMG** (hit damage) and a **Miss DMG**.
   - Both are multiples of 10, and 0 ≤ Miss DMG ≤ DMG.
@@ -167,7 +171,7 @@ Until this ships, `main` uses the flat ×0.5 miss in the table above.
 - **Data:**
   - A Miss DMG column in the stat sheet and in `cardData.ts`.
   - A Miss DMG field in the Configure builder.
-  - The CPU will score attacks by expected damage (ACC × hit / miss / crit odds), not raw DMG.
+  - The CPU scores attacks by kill chance and expected damage over every d20 outcome (`opponentAI.planAttacks`), not raw DMG.
 - **Why:**
   - Each Hero rolls a single d20, so a 0-damage miss is a big swing. Under that older rule, 37% of rolls did nothing.
   - Per-Hero values keep chip damage while letting cards opt into all-or-nothing (snipers) or reliable (grazers) play.
@@ -176,7 +180,7 @@ Until this ships, `main` uses the flat ×0.5 miss in the table above.
 ## 9. Scoring and winning
 
 - **Elimination in combat:** when a Hero is eliminated in Resolution, the attacking side scores **points equal to that Hero's level**. Heroes removed by Ability effects (e.g. Unfortunate Standoff) don't score.
-- **Empty field:** when a side **ends its own turn with no Heroes** on its field, the **other side scores 3**. The check is skipped on turn 1 (the player's first turn).
+- **Empty field:** when a side **ends its own turn with no Heroes** on its field, the **other side scores 3**. The check is skipped on turn 1 (the game's first turn, whoever takes it).
 - **The first side to 15 points wins** (`WIN_POINTS`). All turn flow stops when someone wins.
 
 ## 10. CPU opponent
@@ -189,12 +193,12 @@ The CPU uses the same rules modules and card engines as the player. Difficulty s
 | Plays per turn | At most one card of each type | Fills open columns, tribute Sets, equips, casts Ability cards (up to 12 plays) | As Normal, and only tributes when the new Hero is clearly better than the materials |
 | Activated abilities | Never | Yes | Yes, with sharper value checks |
 | Equipment | First card onto the first column it fits | Best card onto the Hero it suits best | As Normal, but a Weapon goes first to a Hero Set this turn so it can attack |
-| Attacks | Same column, otherwise random | Takes a kill if it can, otherwise hits the lowest-HP target | Focus fire: strongest attackers first, kills weighted by the target's level |
+| Attacks | Same column, otherwise random | Takes a kill if it can, otherwise hits the lowest-HP target; attacks weakest hitter first | Focus fire: kills weighted by the target's level; attacks weakest hitter first, biggest last |
 
 ## 11. Presentation
 
 - Painted procedural card faces, backs and playmat; there is no illustrated art. The hand stays full size; board cards are scaled down.
-- **Graphics: Standard / High** toggle (High adds half-resolution bloom; `?nofx` forces it off). **Motion: Full / Reduced** toggle (Reduced removes camera shake, shockwaves, hand tilt and banner slides). **CPU: 1× / 2× / 3×** (▶▶ pill) runs the CPU's turn faster: its phase steps, plays, dice, End pause and banners. The player's turn and the CPU's choices stay the same. All three settings are saved locally.
+- **Graphics: Performance / Standard / High** toggle. Performance has no shadows and renders at 1× resolution. Standard uses PCF shadows with a 1024 map and renders at up to 1.25× resolution. High uses soft shadows with a 2048 map, renders at up to 1.5× resolution and adds half-resolution bloom (`?nofx` forces bloom off). **Motion: Full / Reduced** toggle (Reduced removes camera shake, shockwaves, hand tilt and banner slides). **CPU: 1× / 2× / 3×** (▶▶ pill) runs the CPU's turn faster: its phase steps, plays, dice, End pause and banners. The player's turn and the CPU's choices stay the same. All three settings are saved locally.
 - UI rule: **flashing = you can act here**, **solid = a state is on**.
 - FX: summon god-rays, landing impact, attack lunge and recoil, impact sparks, damage numbers, destruction burst, and a full-width turn-change sweep.
 - **Input is mouse-only** (Escape closes modals). There is no audio.

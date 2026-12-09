@@ -10,6 +10,7 @@ import {
   type SuggestField,
 } from '../../catalog/catalog';
 import type { EquipStats } from '../../state/types';
+import { defaultMissDmg } from '../../state/diceRules';
 import { CardPreview } from './CardPreview';
 import { ComboField } from './ComboField';
 import {
@@ -143,7 +144,15 @@ export function CardBuilderModal({ initial, otherNames, suggestions, onSave, onC
                 <Row>
                   <NumberField label="Level" value={card.level} onChange={(level) => patch({ level })} error={shown('level')} min={1} max={4} />
                   <NumberField label="HP" value={card.hp} onChange={(hp) => patch({ hp })} error={shown('hp')} step={10} />
-                  <NumberField label="DMG" value={card.dmg} onChange={(dmg) => patch({ dmg })} error={shown('dmg')} step={10} />
+                  <NumberField
+                    label="DMG"
+                    value={card.dmg}
+                    // A Miss DMG still at its default follows DMG; a custom one stays put.
+                    onChange={(dmg) => patch(card.missDmg === defaultMissDmg(card.dmg) ? { dmg, missDmg: defaultMissDmg(dmg) } : { dmg })}
+                    error={shown('dmg')}
+                    step={10}
+                  />
+                  <NumberField label="Miss DMG" value={card.missDmg} onChange={(missDmg) => patch({ missDmg })} error={shown('missDmg')} step={10} />
                   <NumberField label="ACC" value={card.acc} onChange={(acc) => patch({ acc })} error={shown('acc')} step={10} />
                   <NumberField label="Armor Bars" value={card.armorBars} onChange={(armorBars) => patch({ armorBars })} error={shown('armorBars')} />
                   <NumberField label="Armor" value={card.armor} onChange={(armor) => patch({ armor })} error={shown('armor')} step={10} />

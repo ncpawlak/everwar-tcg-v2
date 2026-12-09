@@ -1,5 +1,6 @@
 import { useStore } from 'zustand';
 import { createGameStore, type GameStore } from './gameStore';
+import { createInitialState } from './cardData';
 import { useCpuSpeed } from './cpuSpeed';
 
 /**
@@ -7,7 +8,8 @@ import { useCpuSpeed } from './cpuSpeed';
  * Tests use `createGameStore()` directly for isolation; the app uses this one,
  * paced by the player's CPU speed-up preference.
  */
-export const gameStore = createGameStore(undefined, { cpuSpeed: () => useCpuSpeed.getState().speed });
+// No CPU hand until the opening deal (after deck + difficulty are picked).
+export const gameStore = createGameStore(createInitialState(Math.random, undefined, undefined, false), { cpuSpeed: () => useCpuSpeed.getState().speed });
 
 export function useGameStore<T>(selector: (state: GameStore) => T): T {
   return useStore(gameStore, selector);

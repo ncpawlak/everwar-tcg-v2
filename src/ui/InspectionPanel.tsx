@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../state/useGameStore';
 import type { Card } from '../state/types';
+import { baseMissDmg } from '../state/diceRules';
 import { abilityLabel, equipmentLabel, equipmentStatLine } from '../state/abilities';
 import { activatedAbilityViews, continuousActivatableNow } from '../abilities/activated';
 import { parseAbilities } from '../abilities/parseAbility';
+import { collectLivePassives } from '../abilities/auras';
+import { opponentField, playerField } from '../state/combatStats';
 import { RARITY_COLOR, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
 import { cardFaceDataUrl } from '../cards/cardFaceTexture';
 
@@ -43,11 +46,21 @@ export function InspectionPanel() {
       ? activatedAbilityViews(s, shown).map((v) => (v.activatable ? 'a' : v.used ? 'u' : '-')).join('')
       : '',
   );
+  // Passive auras this Hero is projecting right now (the same test as the board's blue glow).
+  const liveAuras = useGameStore((s) =>
+    shown && shown.type === 'A'
+      ? [...collectLivePassives(playerField(s)), ...collectLivePassives(opponentField(s))]
+          .filter((a) => a.sourceId === shown.id)
+          .map((a) => a.name)
+          .join('|')
+      : '',
+  );
   const abilityViews = useMemo(() => (shown?.type === 'A' ? parseAbilities(shown.abilities) : []), [shown]).map((ir, i) => ({
     ir,
     isActivated: ir.trigger === 'activated',
     activatable: flags[i] === 'a',
     used: flags[i] === 'u',
+    live: ir.trigger === 'passive' && liveAuras.split('|').includes(ir.name),
   }));
 
   return (
@@ -212,7 +225,7 @@ export function InspectionPanel() {
               <>
                 <div style={{ display: 'flex', gap: 10, marginBottom: 10 }}>
                   <Stat label="HP" value={shown.hp ?? 0} color="#2f9e46" />
-                  <Stat label="DMG" value={shown.dmg ?? 0} color="#e0663d" />
+                  <Stat label="DMG" value={`${shown.dmg ?? 0}/${baseMissDmg(shown)}`} color="#e0663d" />
                   <Stat label="ACC" value={shown.acc ?? 0} color="#3d9be0" />
                 </div>
                 {((shown.armor ?? 0) > 0 || (shown.armorBars ?? 0) > 0 || shown.unique) && (
@@ -294,15 +307,17 @@ export function InspectionPanel() {
                   // unimplemented text, or an activated ability out of phase /
                   // already used) reads muted & greyed so the clickable amber
                   // ability stands out as the only interactive one.
-                  const muted = !activatable;
-                  const titleColor = activatable ? amber : '#7f868f';
-                  const bodyColor = activatable ? '#d4d8dd' : '#9aa0a8';
+                  const live = view?.live ?? false;
+                  const blue = '#5ab4ff';
+                  const muted = !activatable && !live;
+                  const titleColor = activatable ? amber : live ? blue : '#7f868f';
+                  const bodyColor = activatable ? '#d4d8dd' : live ? '#cfe6ff' : '#9aa0a8';
                   return (
                     <div
                       key={i}
                       style={{
-                        background: activatable ? 'rgba(255,176,32,0.09)' : 'rgba(255,255,255,0.025)',
-                        borderLeft: `3px solid ${activatable ? amber : 'rgba(255,255,255,0.12)'}`,
+                        background: activatable ? 'rgba(255,176,32,0.09)' : live ? 'rgba(90,180,255,0.09)' : 'rgba(255,255,255,0.025)',
+                        borderLeft: `3px solid ${activatable ? amber : live ? blue : 'rgba(255,255,255,0.12)'}`,
                         borderRadius: 6,
                         padding: '8px 10px',
                         opacity: muted ? 0.72 : 1,
@@ -352,7 +367,9 @@ export function InspectionPanel() {
                                 ? 'IN-PILE'
                                 : view?.ir.trigger === 'combatHit'
                                   ? 'ON HIT'
-                                  : 'PASSIVE'}
+                                  : live
+                                    ? 'ACTIVE'
+                                    : 'PASSIVE'}
                           </span>
                         )}
                       </div>
@@ -425,7 +442,7 @@ export function InspectionPanel() {
   );
 }
 
-function Stat({ label, value, color }: { label: string; value: number; color: string }) {
+function Stat({ label, value, color }: { label: string; value: number | string; color: string }) {
   return (
     <div
       style={{

@@ -1,5 +1,6 @@
 import type { Card, CardId, CardType, DeckId, EquipStats, GameState, Rarity, SlotId } from './types';
 import { shuffleArray } from './shuffle';
+import { defaultMissDmg } from './diceRules';
 
 /** The three typed families, in canonical order. A = Hero, B = Ability, C = Equipment. */
 export const CARD_TYPES: readonly CardType[] = ['A', 'B', 'C'];
@@ -26,6 +27,8 @@ export interface HeroData {
   level: number;
   hp: number;
   dmg: number;
+  /** Damage on a miss. Omit to use the default (half DMG, rounded down to 10). */
+  missDmg?: number;
   acc: number;
   armorBars: number;
   armor: number;
@@ -86,7 +89,7 @@ export const HERO_LIBRARY: readonly HeroData[] = [
   { name: "Roadblock Gunner", subType: "Heavy", allegiance: "Coalition", level: 2, hp: 100, dmg: 40, acc: 80, armorBars: 0, armor: 20, unique: false, commander: false, abilities: [] },
   { name: "Echo Demolitions", subType: "Heavy", allegiance: "Coalition", level: 2, hp: 120, dmg: 50, acc: 80, armorBars: 0, armor: 10, unique: false, commander: false, abilities: [] },
   { name: "Blackbook Sniper", subType: "Recon", allegiance: "Dictate", level: 2, hp: 70, dmg: 80, acc: 80, armorBars: 0, armor: 10, unique: false, commander: false, abilities: [] },
-  { name: "Suppressive Gunner", subType: "Heavy", allegiance: "Coalition", level: 2, hp: 100, dmg: 70, acc: 70, armorBars: 1, armor: 0, unique: false, commander: false, abilities: [] },
+  { name: "Suppressive Gunner", subType: "Heavy", allegiance: "Coalition", level: 2, hp: 100, dmg: 50, missDmg: 50, acc: 70, armorBars: 1, armor: 0, unique: false, commander: false, abilities: [] },
   { name: "Glacial Engineer", subType: "Engineer", allegiance: "Coalition", level: 2, hp: 90, dmg: 70, acc: 80, armorBars: 0, armor: 10, unique: false, commander: false, abilities: ["Forward Intel: When this Hero is Normal Set, look at the top 3 cards of your Deck, then return them to the top of your Deck in any order."] },
   { name: "Siege Technician", subType: "Engineer", allegiance: "Coalition", level: 2, hp: 90, dmg: 80, acc: 90, armorBars: 0, armor: 10, unique: false, commander: false, abilities: [] },
   { name: "Drone Scout", subType: "Recon", allegiance: "Dictate", level: 2, hp: 80, dmg: 60, acc: 80, armorBars: 0, armor: 10, unique: false, commander: false, abilities: [] },
@@ -99,8 +102,8 @@ export const HERO_LIBRARY: readonly HeroData[] = [
   { name: "Recovery Medic", subType: "Medic", allegiance: "Coalition", level: 2, hp: 80, dmg: 60, acc: 60, armorBars: 0, armor: 10, unique: false, commander: false, abilities: ["First Aid Patch: Once per turn, select 1 Hero you control; that Hero recovers 10 HP."] },
   { name: "Frostline Medic", subType: "Medic", allegiance: "Coalition", level: 2, hp: 70, dmg: 50, acc: 70, armorBars: 0, armor: 10, unique: false, commander: false, abilities: ["First Aid Kit: Once per turn, you can discard 1 card: select 1 Hero you control; that Hero recovers 30 HP."] },
   { name: "Echo 1: Hill", subType: "Recon", allegiance: "Coalition", level: 3, hp: 140, dmg: 90, acc: 110, armorBars: 0, armor: 10, unique: true, commander: false, abilities: ["Echo Lead: While you control another \"Echo\" Hero, this Hero can attack twice per turn; while this Hero is not equipped with a Weapon, the second attack has -20 ACC."] },
-  { name: "Echo 2: Kodiak", subType: "Heavy", allegiance: "Coalition", level: 3, hp: 170, dmg: 80, acc: 70, armorBars: 1, armor: 20, unique: true, commander: false, abilities: ["Polar Presence: While you control another \"Echo\" Hero, enemy Heroes can only target this Hero for attacks, if able.", "Oppressive Fire: While this Hero is equipped with a Suppressive or Assault Weapon, this Hero gains +10 DMG."] },
-  { name: "Echo 3: Parka", subType: "Recon", allegiance: "Coalition", level: 3, hp: 120, dmg: 100, acc: 120, armorBars: 0, armor: 0, unique: true, commander: false, abilities: ["Whiteout: While this Hero is equipped with a Precision Weapon, when this Hero inflicts damage, this Hero cannot be targeted for attacks during your opponent's next turn.", "Disruptive Precision: Once per turn, you can have this Hero target an equipped enemy Weapon instead of a Hero; when the attack is a Successful Hit, destroy that Weapon."] },
+  { name: "Echo 2: Kodiak", subType: "Heavy", allegiance: "Coalition", level: 3, hp: 170, dmg: 100, missDmg: 30, acc: 70, armorBars: 1, armor: 20, unique: true, commander: false, abilities: ["Polar Presence: While you control another \"Echo\" Hero, enemy Heroes can only target this Hero for attacks, if able.", "Oppressive Fire: While this Hero is equipped with a Suppressive or Assault Weapon, this Hero gains +10 DMG."] },
+  { name: "Echo 3: Parka", subType: "Recon", allegiance: "Coalition", level: 3, hp: 120, dmg: 130, missDmg: 0, acc: 120, armorBars: 0, armor: 0, unique: true, commander: false, abilities: ["Whiteout: While this Hero is equipped with a Precision Weapon, when this Hero inflicts damage, this Hero cannot be targeted for attacks during your opponent's next turn.", "Disruptive Precision: Once per turn, you can have this Hero target an equipped enemy Weapon instead of a Hero; when the attack is a Successful Hit, destroy that Weapon."] },
   { name: "Echo 4: Riko", subType: "Infantry", allegiance: "Coalition", level: 3, hp: 140, dmg: 80, acc: 100, armorBars: 0, armor: 10, unique: true, commander: false, abilities: ["Rapid Deployment: This Hero can be Normal Set.", "Quick Reload: Once per turn, you can send 1 card from your Hand to Replen: select another Infantry Hero you control; that Hero gains +20 ACC."] },
   { name: "Zero-Soldier", subType: "Infantry", allegiance: "Dictate", level: 3, hp: 140, dmg: 90, acc: 80, armorBars: 0, armor: 20, unique: true, commander: false, abilities: ["Unnerving Survival: Once per turn, when this Hero is sent from your Hand or Replen to the GY, you can Normal Set this Hero.", "Zero Assault: While this Hero is on your field, all \"Zero\" Heroes you control gain +20 DMG."] },
   { name: "Zero-Head", subType: "Recon", allegiance: "Dictate", level: 3, hp: 110, dmg: 90, acc: 110, armorBars: 0, armor: 0, unique: true, commander: false, abilities: ["Make An Example: Once per turn, when this Hero inflicts damage on an enemy Hero, that Hero cannot attack during your opponent's next turn.", "Proto-Sights: While you control a Dictate Engineer Hero, this Hero gains +20 ACC."] },
@@ -115,7 +118,7 @@ export const HERO_LIBRARY: readonly HeroData[] = [
   { name: "Devil Dog 3: Ogre", subType: "Engineer", allegiance: "Coalition", level: 3, hp: 130, dmg: 80, acc: 90, armorBars: 0, armor: 10, unique: true, commander: false, abilities: ["Scavenge The Dead: At the end of your turn, draw cards equal to the number of enemy Heroes eliminated or destroyed this turn, up to 2."] },
   { name: "Devil Dog 4: Brick", subType: "Recon", allegiance: "Coalition", level: 3, hp: 110, dmg: 80, acc: 120, armorBars: 0, armor: 10, unique: true, commander: false, abilities: ["Unconfirmed Kill: The first time this Hero is sent from your Hand to the GY, Normal Set this Hero.", "Holo-Target: Once per turn, select 1 enemy Hero; Heroes you control gain +10 ACC when attacking that Hero."] },
   { name: "Gladiator", subType: "Infantry", allegiance: "Dictate", level: 4, hp: 190, dmg: 100, acc: 110, armorBars: 1, armor: 20, unique: true, commander: true, abilities: ["Domination: When this Hero is Commit Set, destroy all Human Normal Heroes on your opponent's field.", "Overpower: While this Hero is on your field, each time you activate an Ability Card, this Hero gains +30 ACC until the end of your turn."] },
-  { name: "Snow Viper", subType: "Recon", allegiance: "Coalition", level: 4, hp: 180, dmg: 90, acc: 140, armorBars: 0, armor: 20, unique: true, commander: true, abilities: ["Bunker Busting Round: Once per turn, when this Hero lands a Successful Hit, you can break all Armor Bars on the target Hero; if you do, no damage is inflicted.", "Pink Mist: Once per turn, when this Hero inflicts damage with a Critical Hit, this Hero can make 1 additional attack this turn.", "Hidden Finisher: When this Hero lands a Successful Hit against a Normal Hero with less than half HP, eliminate that Hero."] },
+  { name: "Snow Viper", subType: "Recon", allegiance: "Coalition", level: 4, hp: 180, dmg: 100, missDmg: 10, acc: 140, armorBars: 0, armor: 20, unique: true, commander: true, abilities: ["Bunker Busting Round: Once per turn, when this Hero lands a Successful Hit, you can break all Armor Bars on the target Hero; if you do, no damage is inflicted.", "Pink Mist: Once per turn, when this Hero inflicts damage with a Critical Hit, this Hero can make 1 additional attack this turn.", "Hidden Finisher: When this Hero lands a Successful Hit against a Normal Hero with less than half HP, eliminate that Hero."] },
   { name: "Killswitch", subType: "Engineer", allegiance: "Dictate", level: 4, hp: 180, dmg: 80, acc: 110, armorBars: 1, armor: 40, unique: true, commander: true, abilities: ["Reclaim Ops: When this Hero is Set, you can select 1 Ability Card in your GY and add that card to your Hand.", "Dictate Call-In: Once per turn, you can reveal the top 3 cards of your Deck, Normal Set 1 \"Dictate\" Normal Hero among them, then send the remaining cards to Replen.", "Comm Jam: While this Hero is on your field, your opponent cannot activate Continuous Ability Cards."] },
   { name: "Goliath", subType: "Heavy", allegiance: "Coalition", level: 4, hp: 240, dmg: 60, acc: 80, armorBars: 2, armor: 30, unique: true, commander: true, abilities: ["Heavy Suppression: Once per turn, select up to 2 enemy Heroes; those Heroes have -20 ACC during your opponent's next turn.", "Shock Deployment: If only Coalition Heavy Heroes were used to Commit Set this Hero, this Hero can attack during the turn this Hero is Commit Set.", "Iron Wall: Once per turn, you can discard the top card of your Deck: enemy Heroes can only target this Hero for attacks, if able, during your opponent's next turn."] },
 ];
@@ -349,6 +352,7 @@ export function heroProfile(h: HeroData): Omit<Card, 'id' | 'type'> {
     level: h.level,
     ...(h.commander ? { commander: true } : {}),
     dmg: h.dmg,
+    missDmg: h.missDmg ?? defaultMissDmg(h.dmg),
     acc: h.acc,
     hp: h.hp,
     subType: h.subType,
@@ -530,11 +534,14 @@ export function createDeckState(
   playerDeck: readonly DeckEntry[],
   opponentDecklist: readonly DeckEntry[],
   rand: () => number = Math.random,
+  dealOpponentHand = true,
 ): Pick<GameState, 'cardsById' | 'deck' | 'opponentCards' | 'opponentDeck' | 'opponentHand'> {
   const { cardsById, deck } = createInitialCards(rand, playerDeck);
   const oppDeck = createOpponentDeck(rand, opponentDecklist);
   const opponentDeck = [...oppDeck.deck];
-  const opponentHand = opponentDeck.splice(opponentDeck.length - OPENING_HAND_SIZE, OPENING_HAND_SIZE).reverse();
+  const opponentHand = dealOpponentHand
+    ? opponentDeck.splice(opponentDeck.length - OPENING_HAND_SIZE, OPENING_HAND_SIZE).reverse()
+    : [];
   return { cardsById, deck, opponentCards: oppDeck.cards, opponentDeck, opponentHand };
 }
 
@@ -545,8 +552,9 @@ export function createInitialState(
   rand: () => number = Math.random,
   playerDeck: readonly DeckEntry[] = ECHO_OVERWATCH_DECK,
   opponentDecklist: readonly DeckEntry[] = ZERO_HOUR_DECK,
+  dealOpponentHand = true,
 ): GameState {
-  const { cardsById, deck, opponentCards, opponentDeck, opponentHand } = createDeckState(playerDeck, opponentDecklist, rand);
+  const { cardsById, deck, opponentCards, opponentDeck, opponentHand } = createDeckState(playerDeck, opponentDecklist, rand, dealOpponentHand);
   const { opponentBoard } = createInitialOpponents();
   return {
     cardsById,
@@ -556,6 +564,8 @@ export function createInitialState(
     graveyard: [],
     replen: [],
     deckSpread: false,
+    opponentDeckSpread: false,
+    coinFlip: null,
     dragging: null,
     hoveredCardId: null,
     selectedCardId: null,
@@ -598,6 +608,8 @@ export function createInitialState(
     abilityPrompt: null,
     combatPrompt: null,
     pendingCombatQueue: null,
+    retargetPrompt: null,
+    activeAttacker: null,
     pendingTribute: null,
     pendingSummon: null,
     turn: 1,

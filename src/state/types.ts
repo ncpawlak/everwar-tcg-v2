@@ -140,8 +140,11 @@ export interface Card {
    * slice. */
   abilities?: string[];
   /** Damage dealt on a normal hit (base-10). Only A (Vanguard) cards carry
-   * combat stats. Scaled by the Resolution roll (fumble ×0, miss ×0.5, crit ×2). */
+   * combat stats. A crit deals 2 × DMG; a fumble deals 0. */
   dmg?: number;
+  /** Damage dealt on a miss (multiple of 10, 0..DMG). Absent = half DMG rounded
+   * down to a multiple of 10 (see `defaultMissDmg`). Only A cards. */
+  missDmg?: number;
   /** Accuracy (base-10, ≤200). Only A (Vanguard) cards carry combat stats.
    * Sets the hit/miss thresholds on the d20 (threshold = acc / 10). */
   acc?: number;
@@ -198,6 +201,39 @@ export interface DragState {
 export interface SummonState {
   cardId: CardId;
   slotId: SlotId;
+}
+
+/** A Hand card an enemy effect sent to a pile: it flashes in its old fan spot,
+ *  then glides to the pile. Purely visual. */
+export interface HandTarget {
+  cardId: CardId;
+  /** Whose Hand the card left. */
+  side: 'player' | 'opponent';
+  to: 'replen' | 'graveyard';
+  /** Fan slot it occupied and the Hand size then, to hold its old pose. */
+  fromIndex: number;
+  fromCount: number;
+  /** Index it lands at in the destination pile. */
+  toIndex: number;
+  /** `queued`: held in place waiting for its beat; `flash`: pulsing; `travel`: gliding to its pile. */
+  phase: 'queued' | 'flash' | 'travel';
+}
+
+/** A card an ability just moved off the field, drawn in its old slot until its
+ *  queued beat lets it travel to wherever it went. */
+export interface FieldHold {
+  cardId: CardId;
+  side: 'player' | 'opponent';
+  slot: string;
+}
+
+/** A card an ability pulled off a Deck, drawn on top of its old Deck spot
+ *  until its own beat (deck pulls play one card at a time). */
+export interface DeckHold {
+  cardId: CardId;
+  side: 'player' | 'opponent';
+  /** Its index in the Deck before the pull. */
+  index: number;
 }
 
 /**
@@ -329,6 +365,18 @@ export type SpellChoiceKind =
   | 'sendFromHand'
   | 'allyBuff';
 
+/** A CPU Deck reveal shown to the player. */
+export interface OpponentReveal {
+  sourceCardId: CardId;
+  abilityName: string;
+  cards: CardId[];
+  picked: CardId[];
+  /** Where the picked cards went ("its Hand", "Replen", "the field"). */
+  pickedTo: string;
+  /** Where the unpicked cards went, for the popup copy. */
+  rest: string;
+}
+
 /** What a spell remembers between its steps. */
 export interface SpellMemo {
   /** Card sent by a `sendOwnHero` step ("the same Allegiance"). */
@@ -379,7 +427,7 @@ export interface RollResult {
   /** The d20 face (1-20). */
   roll: number;
   outcome: RollOutcome;
-  /** Damage this roll deals (DMG scaled by the outcome; half on a miss, 0 on a fumble). */
+  /** Damage this roll deals (0 on a fumble, Miss DMG on a miss, DMG on a hit, 2 × DMG on a crit). */
   damage: number;
 }
 
@@ -397,6 +445,11 @@ export interface GameState {
   /** True while the deck is mid-shuffle (cards split into two piles then
    * collapse). Purely visual; drives the spread pose in the animation layer. */
   deckSpread: boolean;
+  /** The CPU Deck's mirror of `deckSpread` (opening shuffle). */
+  opponentDeckSpread?: boolean;
+  /** Opening coin flip for who takes the first turn: shown spinning, then
+   *  `landed` on the winner's face until the first turn starts. */
+  coinFlip?: { winner: 'player' | 'opponent'; landed: boolean } | null;
   dragging: DragState | null;
   /** Hand card currently under the pointer (raised for selection), or null. */
   hoveredCardId: CardId | null;
@@ -411,6 +464,20 @@ export interface GameState {
   /** An activated ability currently playing its showcase (the owning card pops to
    * center with the amber ripple), or null. Purely visual and transient. */
   abilityShowcase: AbilityShowcase | null;
+  /** Hand cards an enemy effect just sent to a pile. Each flashes in its old
+   *  Hand spot (`flash`), then glides to its pile (`travel`). Purely visual. */
+  handTargets?: HandTarget[];
+  /** Cards an ability moved off the field, held in their slot until their
+   *  queued beat. Purely visual. */
+  fieldHolds?: FieldHold[];
+  /** Cards an ability pulled off a Deck, waiting for their beat. Visual only. */
+  deckHolds?: DeckHold[];
+  /** True while queued ability/effect visuals play (mirrors the FX queue). The
+   *  player can't act until they finish — see `playerInputLocked`. */
+  fxBusy?: boolean;
+  /** Cards a CPU effect revealed off the top of its Deck, shown in a popup the
+   *  player closes before the CPU continues. `picked` are the ones it took. */
+  opponentReveal?: OpponentReveal | null;
   /** An activated ability mid-resolution awaiting cost/target selection, or null. */
   abilityTargeting: AbilityTargeting | null;
   /** A just-sent Hero's on-sent pile ability awaiting the player's yes/no
@@ -501,6 +568,12 @@ export interface GameState {
   /** The attacker A-slots still to resolve after a Bunker Busting pause, or null
    *  when Resolution is not mid-pause. Consumed by `resolveCombatPrompt`. */
   pendingCombatQueue: SlotId[] | null;
+  /** Resolution paused because this attacker's declared target was destroyed
+   *  by an earlier attack: the player picks a new legal target (assignTarget)
+   *  or stands down. The rest of the queue waits in `pendingCombatQueue`. */
+  retargetPrompt: { sourceSlot: SlotId } | null;
+  /** The attacker (either side's slot) currently resolving its attack, or null. */
+  activeAttacker: string | null;
   /** An in-progress level-3 tribute summon awaiting material selection, or null.
    * While set, the material-selection modal is open and the card sits in hand. */
   pendingTribute: PendingTribute | null;

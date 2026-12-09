@@ -108,11 +108,42 @@ export function collectAuras(fieldOrHeroes: SideField | Card[]): ActiveAura[] {
 }
 
 /**
- * Ids of the Hero cards currently projecting at least one active passive aura
+ * Every passive ability currently in force for one side — stat auras plus
+ * rule-style passives (restrictions, untargetable, force-target, …). A passive
+ * is live when its Hero (or the Equipment on it) is on the field and its
+ * `While …` conditions hold; `maxActiveByName` caps apply as for auras. Drives
+ * the board's blue ring and the blue ability text in the inspection panel, so
+ * every card with a passive is styled by the same rule.
+ */
+export function collectLivePassives(fieldOrHeroes: SideField | Card[]): { sourceId: string; name: string }[] {
+  const field = toField(fieldOrHeroes);
+  const live: { sourceId: string; name: string }[] = [];
+  const counts = new Map<string, number>();
+  const consider = (source: Card, ir: AbilityIR) => {
+    if (ir.trigger !== 'passive' || ir.effect.kind === 'unimplemented') return;
+    if (!allHold(ir.conditions, source, field)) return;
+    const cap = ir.constraints.find((c) => c.kind === 'maxActiveByName');
+    if (cap) {
+      const seen = counts.get(cap.name) ?? 0;
+      if (seen >= cap.max) return;
+      counts.set(cap.name, seen + 1);
+    }
+    live.push({ sourceId: source.id, name: ir.name });
+  };
+  for (const hero of field.heroes) {
+    for (const ir of parseAbilities(hero.abilities)) consider(hero, ir);
+    const eq = field.equipmentOf?.(hero.id);
+    if (eq) for (const ir of parseAbilities(eq.abilities)) consider(hero, ir);
+  }
+  return live;
+}
+
+/**
+ * Ids of the Hero cards currently projecting at least one live passive
  * (the winners after cap de-duplication). Drives the on-card "aura active" glow.
  */
 export function projectingAuraCardIds(field: SideField | Card[]): Set<string> {
-  return new Set(collectAuras(field).map((a) => a.sourceId));
+  return new Set(collectLivePassives(field).map((a) => a.sourceId));
 }
 
 /**

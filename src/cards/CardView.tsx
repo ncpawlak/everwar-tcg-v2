@@ -127,6 +127,28 @@ function ActivatableGlow() {
   );
 }
 
+/** Red ring that pulses fast while an enemy effect has just picked this Hand
+ *  card (e.g. Supply Disruption), before it leaves for its pile. Drawn even on a
+ *  face-down card so a hidden CPU Hand card still reads as "this one". */
+export function TargetedGlow() {
+  const mat = useRef<MeshStandardMaterial | null>(null);
+  useFrame((frameState) => {
+    if (!mat.current) return;
+    const pulse = 0.5 + 0.5 * Math.sin(frameState.clock.elapsedTime * 11);
+    mat.current.emissiveIntensity = 0.6 + 2.2 * pulse;
+  });
+  return (
+    <RoundedBox
+      args={[CARD_WIDTH + RING_MARGIN * 1.6, CARD_HEIGHT + RING_MARGIN * 1.6, CARD_THICKNESS * 0.9]}
+      radius={0.05}
+      smoothness={4}
+      raycast={() => null}
+    >
+      <meshStandardMaterial ref={mat} color="#3a0600" emissive="#ff3b2f" emissiveIntensity={1} toneMapped={false} />
+    </RoundedBox>
+  );
+}
+
 /** Expanding amber ripple that plays once when an activated ability fires. Three
  *  concentric rings, phase-offset, each grows outward from the card and fades —
  *  a distinct "pulse out" look versus the summon reveal and the steady amber ring.
@@ -174,8 +196,11 @@ export function CardView({
   faceHidden = false,
   playable = false,
   dimmed = false,
+  targeted = false,
 }: {
   card: Card;
+  /** Enemy effect just picked this Hand card — fast red pulse. */
+  targeted?: boolean;
   /** Hand card the player can play right now — flashing gold rim. */
   playable?: boolean;
   /** Hand card that can't be played in the current window — darkened face. */
@@ -208,6 +233,7 @@ export function CardView({
       {!faceHidden && (activatable || showcasing) && <ActivatableGlow />}
       {!faceHidden && showcasing && <AbilityRipple />}
       {!faceHidden && playable && <PlayableRim />}
+      {targeted && <TargetedGlow />}
       <mesh geometry={CARD_BODY_GEOMETRY} castShadow receiveShadow raycast={pickable ? undefined : () => null}>
         <meshStandardMaterial color="#2a2f36" roughness={0.45} metalness={0.35} />
       </mesh>

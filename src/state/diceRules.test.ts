@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { accThreshold, classifyRoll, resolveRoll, isSpecialHero, isHit, DAMAGE_MULTIPLIER } from './diceRules';
+import { accThreshold, classifyRoll, resolveRoll, isSpecialHero, isHit, defaultMissDmg, baseMissDmg, outcomeOdds, expectedDamage } from './diceRules';
 
 describe('diceRules', () => {
   it('accThreshold scales base-10 ACC onto the d20 (÷10)', () => {
@@ -39,19 +39,38 @@ describe('diceRules', () => {
     expect(isSpecialHero(undefined)).toBe(false);
   });
 
-  it('resolveRoll scales DMG by the outcome multiplier', () => {
+  it('resolveRoll: fumble 0, miss = default Miss DMG, normal = DMG, crit = 2 x DMG', () => {
     const dmg = 40;
     const acc = 70;
     expect(resolveRoll(1, dmg, acc)).toEqual({ roll: 1, outcome: 'fumble', damage: 0 });
     expect(resolveRoll(5, dmg, acc)).toEqual({ roll: 5, outcome: 'normal', damage: 40 });
-    // A miss still chips half damage.
     expect(resolveRoll(10, dmg, acc)).toEqual({ roll: 10, outcome: 'miss', damage: 20 });
     expect(resolveRoll(20, dmg, acc)).toEqual({ roll: 20, outcome: 'crit', damage: 80 });
     expect(resolveRoll(7, dmg, acc, true)).toEqual({ roll: 7, outcome: 'crit', damage: 80 });
   });
 
-  it('exposes the expected damage multipliers', () => {
-    expect(DAMAGE_MULTIPLIER).toEqual({ fumble: 0, normal: 1, miss: 0.5, crit: 2 });
+  it('resolveRoll uses the given Miss DMG on a miss only', () => {
+    expect(resolveRoll(10, 100, 70, false, 0).damage).toBe(0);
+    expect(resolveRoll(10, 50, 70, false, 50).damage).toBe(50);
+    expect(resolveRoll(5, 100, 70, false, 0).damage).toBe(100);
+    expect(resolveRoll(20, 100, 70, false, 0).damage).toBe(200);
+    expect(resolveRoll(1, 50, 70, false, 50).damage).toBe(0);
+  });
+
+  it('default Miss DMG is half DMG rounded down to a multiple of 10', () => {
+    expect([0, 10, 40, 70, 90, 100, 130].map(defaultMissDmg)).toEqual([0, 0, 20, 30, 40, 50, 60]);
+    expect(baseMissDmg({ dmg: 70 })).toBe(30);
+    expect(baseMissDmg({ dmg: 100, missDmg: 0 })).toBe(0);
+    expect(baseMissDmg(undefined)).toBe(0);
+  });
+
+  it('outcomeOdds and expectedDamage follow the d20 table', () => {
+    expect(outcomeOdds(70)).toEqual({ fumble: 0.05, normal: 0.3, miss: 0.6, crit: 0.05 });
+    // Special Hero: roll 7 crits instead of hitting.
+    expect(outcomeOdds(70, true).crit).toBeCloseTo(0.1);
+    // ACC 70, 40/20: 0.3*40 + 0.6*20 + 0.05*80 = 28.
+    expect(expectedDamage(40, 20, 70)).toBeCloseTo(28);
+    expect(expectedDamage(40, 0, 70)).toBeCloseTo(16);
   });
 
   it('only normal hits and crits count as Hits', () => {

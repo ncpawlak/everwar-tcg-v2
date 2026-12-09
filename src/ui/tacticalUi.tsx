@@ -1,5 +1,6 @@
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
-import type { Card } from '../state/types';
+import type { Card, CardId } from '../state/types';
+import { baseMissDmg } from '../state/diceRules';
 import { cardFaceDataUrl } from '../cards/cardFaceTexture';
 import { FONT_STACK, FRAME, RARITY_COLOR, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
 import { FLASH_CSS_KEY_PEAK, FLASH_PERIOD_MS, flashCssDelay } from '../fx/flash';
@@ -167,12 +168,50 @@ interface TileProps {
   alert?: boolean;
   onClick: () => void;
   title?: string;
+  /** Where the card currently is; shown as a corner badge. */
+  location?: CardLocation | null;
   /** Extra overlays (badges, action buttons) rendered over the tile. */
   children?: ReactNode;
 }
 
+export type CardLocation = 'hand' | 'field' | 'enemyField' | 'deck' | 'replen' | 'graveyard';
+
+const LOCATION_BADGE: Record<CardLocation, { icon: string; label: string; color: string }> = {
+  hand: { icon: '✋', label: 'Hand', color: '#5ab4ff' },
+  field: { icon: '⛨', label: 'Field', color: '#7ddc6a' },
+  enemyField: { icon: '⛨', label: 'Enemy', color: '#ff6a5a' },
+  deck: { icon: '▤', label: 'Deck', color: '#c9b37a' },
+  replen: { icon: '↻', label: 'Replen', color: '#c9b37a' },
+  graveyard: { icon: '✝', label: 'GY', color: '#a0a0a0' },
+};
+
+/** Which pile / zone a card id sits in, from either player's view. */
+export function cardLocation(
+  s: {
+    hand: CardId[];
+    deck: CardId[];
+    replen: CardId[];
+    graveyard: CardId[];
+    board: Record<string, CardId | null>;
+    opponentBoard: Record<string, CardId | null>;
+    opponentBBoard: Record<string, CardId | null>;
+    opponentCBoard: Record<string, CardId | null>;
+  },
+  id: CardId,
+): CardLocation | null {
+  const on = (b?: Record<string, CardId | null>) => !!b && Object.values(b).includes(id);
+  if (s.hand.includes(id)) return 'hand';
+  if (on(s.board)) return 'field';
+  if (on(s.opponentBoard) || on(s.opponentBBoard) || on(s.opponentCBoard)) return 'enemyField';
+  if (s.replen.includes(id)) return 'replen';
+  if (s.graveyard.includes(id)) return 'graveyard';
+  if (s.deck.includes(id)) return 'deck';
+  return null;
+}
+
 /** A selectable card rendered with its painted face. */
-export function CardFaceTile({ card, selected = false, alert = false, onClick, title, children }: TileProps) {
+export function CardFaceTile({ card, selected = false, alert = false, onClick, title, location, children }: TileProps) {
+  const badge = location ? LOCATION_BADGE[location] : null;
   const url = useCardFace(card);
   const ring = selected ? FRAME.brassHi : alert ? '#ffb020' : null;
   return (
@@ -202,6 +241,14 @@ export function CardFaceTile({ card, selected = false, alert = false, onClick, t
           />
         )}
         {selected && <span style={CHECK_STYLE}>✓</span>}
+        {badge && (
+          <span
+            title={`In ${badge.label}`}
+            style={{ ...LOCATION_STYLE, color: badge.color, borderColor: `${badge.color}aa` }}
+          >
+            <span aria-hidden>{badge.icon}</span> {badge.label}
+          </span>
+        )}
       </button>
       {children}
     </div>
@@ -243,7 +290,7 @@ function FallbackFace({ card }: { card: Card }) {
       <span style={FALLBACK_NAME_STYLE}>{card.name}</span>
       {card.type === 'A' && (
         <span style={FALLBACK_FOOT_STYLE}>
-          <span>{card.dmg}</span>
+          <span>{`${card.dmg ?? 0}/${baseMissDmg(card)}`}</span>
           <span>{card.acc}</span>
         </span>
       )}
@@ -413,6 +460,21 @@ const RING_STYLE: CSSProperties = {
   inset: -3,
   border: '2px solid',
   borderRadius: 9,
+  pointerEvents: 'none',
+};
+
+const LOCATION_STYLE: CSSProperties = {
+  position: 'absolute',
+  left: 4,
+  bottom: 4,
+  padding: '1px 6px',
+  fontSize: 10.5,
+  fontWeight: 700,
+  letterSpacing: 0.6,
+  textTransform: 'uppercase',
+  background: 'rgba(8,10,12,0.85)',
+  border: '1px solid',
+  borderRadius: 3,
   pointerEvents: 'none',
 };
 

@@ -12,21 +12,18 @@ import type { RollOutcome, RollResult } from './types';
  *   r == t on a Special Hero    -> Crit   : double DMG (L3–4 "exact ACC" crit)
  *   1                           -> Fumble : no damage
  *   2..t                        -> Normal : full DMG
- *   otherwise                   -> Miss   : half DMG (chip damage; never breaks an Armor Bar)
+ *   otherwise                   -> Miss   : Miss DMG (chip damage; never breaks an Armor Bar)
  *
  * A "Hit" is normal / crit only (see `isHit`): on-hit riders, finishers and
- * bar-breaking need a real hit. The multiplier applies to DMG only.
+ * bar-breaking need a real hit.
+ *
+ * Every Hero has two damage stats (#10): DMG for hits and Miss DMG for misses.
+ * A card without its own Miss DMG uses {@link defaultMissDmg} (half DMG,
+ * rounded down to a multiple of 10).
  */
 
 export const FUMBLE_ROLL = 1;
 export const CRIT_ROLL = 20;
-
-export const DAMAGE_MULTIPLIER: Record<RollOutcome, number> = {
-  fumble: 0,
-  normal: 1,
-  miss: 0.5,
-  crit: 2,
-};
 
 /** True for a successful Hit (normal or crit). A miss only chips; a fumble does nothing. */
 export function isHit(outcome: RollOutcome): outcome is 'normal' | 'crit' {
@@ -53,16 +50,60 @@ export function isSpecialHero(card: { level?: number } | undefined): boolean {
   return (card?.level ?? 1) >= 3;
 }
 
-/**
- * Resolve one attacker's roll into an outcome + damage dealt. `dmg` is the
- * card's base damage; the outcome multiplier scales it (fumble ×0, miss ×0.5,
- * normal ×1, crit ×2). `special` enables the Special Hero exact-ACC crit.
- */
-export function resolveRoll(roll: number, dmg: number, acc: number, special = false): RollResult {
-  const outcome = classifyRoll(roll, acc, special);
-  return { roll, outcome, damage: dmg * DAMAGE_MULTIPLIER[outcome] };
+/** Default Miss DMG: half of DMG, rounded down to a multiple of 10 (70 -> 30). */
+export function defaultMissDmg(dmg: number): number {
+  return Math.max(0, Math.floor(dmg / 20) * 10);
 }
 
+/** A Hero's printed Miss DMG: its own value, else the default for its DMG. */
+export function baseMissDmg(card: { dmg?: number; missDmg?: number } | undefined): number {
+  return card?.missDmg ?? defaultMissDmg(card?.dmg ?? 0);
+}
+
+/** Damage an outcome deals: fumble 0, miss = Miss DMG, normal = DMG, crit = 2 x DMG. */
+export function outcomeDamage(outcome: RollOutcome, dmg: number, missDmg: number): number {
+  switch (outcome) {
+    case 'fumble':
+      return 0;
+    case 'miss':
+      return missDmg;
+    case 'normal':
+      return dmg;
+    case 'crit':
+      return dmg * 2;
+  }
+}
+
+/**
+ * Resolve one attacker's roll into an outcome + damage dealt. `dmg` and
+ * `missDmg` are the attacker's effective hit and miss damage; `missDmg`
+ * defaults to {@link defaultMissDmg}. `special` enables the Special Hero
+ * exact-ACC crit.
+ */
+export function resolveRoll(
+  roll: number,
+  dmg: number,
+  acc: number,
+  special = false,
+  missDmg = defaultMissDmg(dmg),
+): RollResult {
+  const outcome = classifyRoll(roll, acc, special);
+  return { roll, outcome, damage: outcomeDamage(outcome, dmg, missDmg) };
+}
+
+/** Chance of each outcome on one d20 roll at this ACC. */
+export function outcomeOdds(acc: number, special = false): Record<RollOutcome, number> {
+  const odds: Record<RollOutcome, number> = { fumble: 0, normal: 0, miss: 0, crit: 0 };
+  for (let r = 1; r <= 20; r++) odds[classifyRoll(r, acc, special)] += 1;
+  for (const o of Object.keys(odds) as RollOutcome[]) odds[o] /= 20;
+  return odds;
+}
+
+/** Average damage of one roll (before Armor and Armor Bars). */
+export function expectedDamage(dmg: number, missDmg: number, acc: number, special = false): number {
+  const odds = outcomeOdds(acc, special);
+  return (Object.keys(odds) as RollOutcome[]).reduce((sum, o) => sum + odds[o] * outcomeDamage(o, dmg, missDmg), 0);
+}
 /** Short uppercase label for a roll outcome, shown over the settled die. */
 export const OUTCOME_LABEL: Record<RollOutcome, string> = {
   fumble: 'FUMBLE',

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { CardId, GameState, Pose } from '../state/types';
 import { perSnapshot, useGameStore } from '../state/useGameStore';
@@ -33,6 +33,10 @@ export function buriedInPile(pile: readonly CardId[], cardId: CardId): boolean {
  * only re-renders when ITS pose or flags change (not on every pointer move).
  */
 export function CardEntity({ cardId }: { cardId: CardId }) {
+  // Once a card has been in one of the player's zones it stays mounted, so a
+  // card an ability takes out of the Deck (held for its beat, or revealed in a
+  // popup) still flies from the Deck instead of popping into place.
+  const placed = useRef(false);
   const v = useGameStore(
     useShallow((state) => {
       const visual = selectCardVisual(state, cardId, state.hoveredCardId);
@@ -54,6 +58,7 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
         px, py, pz, rx, ry, rz,
         config: visual.config,
         scale: visual.scale,
+        zone: visual.zone,
         card,
         // A board Hero glows while it is projecting an active passive aura.
         auraActive: auraIdsOf(state).has(cardId),
@@ -61,6 +66,13 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
         showcasing: state.abilityShowcase?.cardId === cardId,
         armorBars: state.currentArmorBars[cardId],
         faceHidden: !visual.faceUp || buriedInPile(state.graveyard, cardId) || buriedInPile(state.replen, cardId),
+        targeted: !!state.handTargets?.some((t) => t.cardId === cardId && t.side === 'player' && t.phase === 'flash'),
+        // Catalog-only cards (cardsById holds the whole catalog for lookups) sit
+        // in no zone; drawing them under the deck was pure wasted GPU work.
+        loose:
+          visual.zone === 'deck' &&
+          !state.deck.includes(cardId) &&
+          !state.deckHolds?.some((h) => h.cardId === cardId && h.side === 'player'),
         ...handFlags(state, cardId),
       };
     }),
@@ -71,8 +83,19 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
     [v.px, v.py, v.pz, v.rx, v.ry, v.rz],
   );
 
+  // Engine-wide: any card that lands in a Graveyard / Replen pile from another
+  // zone (Deck, Hand, field, limbo) arcs there; a face-down Deck card flips
+  // over on the way since the pile pose is face-up.
+  const arc = useRef({ zone: v.zone, key: 0 });
+  if (arc.current.zone !== v.zone) {
+    if ((v.zone === 'graveyard' || v.zone === 'replen') && placed.current) arc.current.key++;
+    arc.current.zone = v.zone;
+  }
+
+  if (!v.loose) placed.current = true;
+  if (v.loose && !placed.current) return null;
   return (
-    <MotionCard pose={pose} config={v.config} scale={v.scale} fxKey={playerFxKey(cardId)}>
+    <MotionCard pose={pose} config={v.config} scale={v.scale} fxKey={playerFxKey(cardId)} arcKey={arc.current.key}>
       <HandTilt active={v.tilt}>
         <CardView
           card={v.card}
@@ -83,6 +106,7 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
           faceHidden={v.faceHidden}
           playable={v.playable}
           dimmed={v.dimmed}
+          targeted={v.targeted}
         />
       </HandTilt>
     </MotionCard>

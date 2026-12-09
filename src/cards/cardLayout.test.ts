@@ -46,10 +46,16 @@ describe('statBadges', () => {
     expect(statBadges(card({ hp: 30, dmg: 10, acc: 70 })).map((b) => b.label)).toEqual(['HP', 'DMG', 'ACC']);
     expect(statBadges(card({ hp: 30, dmg: 10, acc: 70, armor: 2 })).map((b) => `${b.label}${b.value}`)).toEqual([
       'HP30',
-      'DMG10',
+      'DMG10/0',
       'ACC70',
       'ARM2',
     ]);
+  });
+
+  it('shows DMG as hit/miss, using the card Miss DMG or the rounded-to-tens default', () => {
+    const dmgBadge = (c: Card) => statBadges(c).find((b) => b.label === 'DMG')!.value;
+    expect(dmgBadge(card({ hp: 30, dmg: 90, acc: 70 }))).toBe('90/40');
+    expect(dmgBadge(card({ hp: 30, dmg: 50, acc: 70, missDmg: 50 }))).toBe('50/50');
   });
 
   it('shows signed equipment bonuses and nothing for abilities', () => {

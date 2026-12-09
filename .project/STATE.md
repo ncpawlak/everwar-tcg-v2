@@ -12,11 +12,9 @@
 |-------|-------|
 | **Current phase / gate** | Everwar TCG · **Phase 8 "Fractured Front"** — card set, ability engine, two constructed decks, CPU AI and animation polish are on `main` (last released version **0.10.3**; animation polish, extra catalog abilities, the CPU speed-up, the dice change, the Start menu and the Configure screen sit under `[Unreleased]` in `CHANGELOG.md`). A full playable match against the CPU works end to end |
 | **Active branch** | `main` at `45ca8e7` (merge of PR #13, Configure screen). Work happens on per-feature branches merged by PR |
-| **In-flight** | **Planned only, nothing in code yet:**
+| **In-flight** |
   - **Comeback / Last Stand scoring change**: a simulation is in progress.
-  - **Per-Hero hit/miss damage**: approved rule, written in `spec.md` §8 ("Per-Hero Miss DMG"). Every Hero gets a Miss DMG in tens, defaulting to DMG ÷ 2 rounded down. DMG modifiers apply to both values in full. Not implemented yet ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)).
-
-  Apart from that marked subsection, `spec.md` describes `main` |
+  - **Per-Hero hit/miss damage** ([#10](https://github.com/ncpawlak/everwar-tcg-v2/issues/10)): implemented on branch `npawlakel-miss-damage-planning`, not merged yet. See `spec.md` §8 ("Per-Hero Miss DMG"). |
 | **Last milestone** | The Start menu (PR #12) and the Configure screen with the card catalog and card builder (PR #13), after the dice change (PR #11) and the CPU speed-up (PR #9) |
 | **Blocked on** | Nothing |
 | **Next up** | Pick the next direction from the open plans above, or from the known gaps below |
@@ -32,9 +30,9 @@
   - Shared side-agnostic engines, so a card behaves the same for either side: spells (`spellEngine`), On-Set triggers (`onSetEngine`), activated abilities (`activationEngine`) and combat hooks (`combatHooks`).
   - Battle-phase Ability cards, and the rule that Equipment needs a linked Hero.
 - **[Unreleased]:**
-  - **Graphics: Standard/High** toggle (High adds bloom); **Motion: Full/Reduced** toggle.
+  - **Graphics: Performance/Standard/High** toggle (Performance drops shadows for frame rate; High adds bloom); **Motion: Full/Reduced** toggle.
   - **Dice change** (PR #11):
-    - A miss deals half damage minus Armor.
+    - A miss deals half damage minus Armor (being replaced by per-Hero Miss DMG, #10).
     - An Armor Bar soaks a miss without breaking.
     - A roll of 1 is a Fumble for 0 damage, replacing Glancing.
     - Misses aren't Hits, so on-hit effects don't trigger.
@@ -50,6 +48,7 @@
   - Battle targeting UX: reticles, attack arcs, attacker chips and a ready HUD.
   - A flashing gold rim on cards you can play now, plus hover tilt and glare.
   - A full-width turn-change sweep.
+  - **Sequential Resolution** (PR #17): attacks resolve one at a time in declaration order (#1/#2/#3 badges on attackers). Eliminations and scoring happen right away. An attacker whose target already fell retargets or Stands down. The CPU orders its attacks weakest-first on Normal/Hard and auto-retargets. Keeping 1 material Equipment on a Replen / Commit Set is now a separate Keep / Skip step.
   - Abilities for catalog cards outside the two decklists (10x Scope, Wind Adjustments, Armor Piercing Rounds, Thermal Recon Drone, Deployable Cover, Battlefield Scavenge, Forward Intel, and others).
 
 ### Known gaps
@@ -67,7 +66,7 @@
 - **Locked decisions:**
   - Browser-first (desktop later) · mouse-only · procedural card faces.
   - 12 typed slots per side (A/B/C × 4), with slot type encoded in the slot id.
-  - Phase state machine Draw → Main → Battle → Resolution → End; the player always goes first.
+  - Phase state machine Draw → Main → Battle → Resolution → End. A coin flip after the opening shuffle, deal and mulligan decides who goes first; turn 1 has no Battle for either side.
   - Pure rules modules (`diceRules`, `armorCombat`, `combatStats`, `slotRules`, `targetLegality`).
   - Shared side-agnostic card engines in `src/cards/`.
   - Exact-level-sum tribute for Level 3+ Heroes and Commanders.

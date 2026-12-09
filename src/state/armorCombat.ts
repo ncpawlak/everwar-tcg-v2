@@ -29,13 +29,13 @@ export interface ArmorHitResult {
  *     - 2+ bars  -> destroys 2 bars, 0 HP damage.
  *     - exactly 1 bar -> breaks the bar AND leaks a REGULAR (non-doubled) hit: `baseDamage - armor`.
  *     - 0 bars   -> full crit hit: `rawDamage - armor` (rawDamage is already the doubled crit value).
- * - A miss (half damage) is absorbed completely by a bar WITHOUT breaking it; with no bars it
- *   deals its half damage minus flat Armor.
+ * - A miss (Miss DMG) is absorbed completely by a bar WITHOUT breaking it; with no bars it
+ *   deals its Miss DMG minus flat Armor.
  * - A fumble changes nothing.
  *
  * @param def         Current defender armor state.
  * @param outcome     The roll outcome for this hit.
- * @param rawDamage   Post-outcome damage (fumble 0x, miss 0.5x, normal 1x, crit 2x).
+ * @param rawDamage   Post-outcome damage (fumble 0, miss = Miss DMG, normal = DMG, crit = 2 x DMG).
  * @param baseDamage  The attacker's 1x damage (used only for the crit-through-1-bar leak).
  */
 export function applyArmorToHit(

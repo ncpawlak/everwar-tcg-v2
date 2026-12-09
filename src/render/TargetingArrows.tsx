@@ -42,7 +42,10 @@ export function TargetingArrows() {
   const weaponStrikes = useGameStore((s) => s.weaponStrikes);
   const oppAttackTargets = useGameStore((s) => s.oppAttackTargets);
   const targeting = useGameStore((s) => s.targeting);
+  const opponentBoard = useGameStore((s) => s.opponentBoard);
+  const board = useGameStore((s) => s.board);
   const phase = useGameStore((s) => s.phase);
+  const activeAttacker = useGameStore((s) => s.activeAttacker);
   // The live aim tip: snapped onto a legal target / strikable Weapon, else the
   // raw pointer with a legality flag. Serialised so pointer jitter inside one
   // target doesn't rebuild the arc.
@@ -65,11 +68,12 @@ export function TargetingArrows() {
 
   if (phase !== 'battle' && phase !== 'resolution') return null;
   const entries = Object.entries(attackTargets) as [SlotId, OppSlotId][];
-  const oppEntries = (Object.entries(oppAttackTargets) as [OppSlotId, SlotId][]).sort(([a], [b]) => a.localeCompare(b));
+  // Key order = attack order (declaration order; the CPU sorts its own).
+  const oppEntries = Object.entries(oppAttackTargets) as [OppSlotId, SlotId][];
 
   // ×N badges where several of your attackers converge on one target.
   const stacks = new Map<OppSlotId, number>();
-  for (const [src, tgt] of entries) if (!weaponStrikes[src]) stacks.set(tgt, (stacks.get(tgt) ?? 0) + 1);
+  for (const [src, tgt] of entries) if (!weaponStrikes[src] && opponentBoard[tgt]) stacks.set(tgt, (stacks.get(tgt) ?? 0) + 1);
 
   let aimArc: ReactElement | null = null;
   if (targeting && aim) {
@@ -93,6 +97,8 @@ export function TargetingArrows() {
   return (
     <>
       {entries.map(([src, tgt]) => {
+        // A destroyed target (mid-Resolution) drops its arc; the badge stays.
+        if (!opponentBoard[tgt] || targeting === src) return null;
         const [sx, , sz] = SLOT_POSITIONS[src];
         // Disruptive Precision arcs land on the column's Weapon (C zone).
         const strike = !!weaponStrikes[src];
@@ -108,6 +114,7 @@ export function TargetingArrows() {
         );
       })}
       {oppEntries.map(([src, tgt], i) => {
+        if (!board[tgt]) return null;
         const [sx, , sz] = OPP_SLOT_POSITIONS[src];
         const [tx, , tz] = SLOT_POSITIONS[tgt];
         return (
@@ -124,6 +131,14 @@ export function TargetingArrows() {
       {[...stacks].map(([tgt, n]) =>
         n > 1 ? <StackBadge key={`stack-${tgt}`} at={OPP_SLOT_POSITIONS[tgt]} n={n} /> : null,
       )}
+      {entries.length > 1 &&
+        entries.map(([src], i) => (
+          <OrderBadge key={`ord-${src}`} at={SLOT_POSITIONS[src]} n={i + 1} color={GOLD} active={activeAttacker === src} />
+        ))}
+      {oppEntries.length > 1 &&
+        oppEntries.map(([src], i) => (
+          <OrderBadge key={`oord-${src}`} at={OPP_SLOT_POSITIONS[src]} n={i + 1} color={CRIMSON} active={activeAttacker === src} />
+        ))}
       {aimArc}
     </>
   );
@@ -311,6 +326,36 @@ function StackBadge({ at, n }: { at: Vec3; n: number }) {
         material-depthTest={false}
       >
         {`×${n}`}
+      </Text>
+    </Billboard>
+  );
+}
+
+/** "#N" attack-order chip on an attacker; the one currently resolving glows. */
+function OrderBadge({ at, n, color, active }: { at: Vec3; n: number; color: string; active: boolean }) {
+  const [x, , z] = at;
+  const s = active ? 1.35 : 1;
+  return (
+    <Billboard position={[x - 0.32, BOARD_Y + 0.35, z]} scale={s}>
+      <mesh renderOrder={20}>
+        <circleGeometry args={[0.11, 32]} />
+        <meshBasicMaterial color={active ? color : '#1a1206'} depthTest={false} transparent />
+      </mesh>
+      <mesh renderOrder={21} position-z={0.001}>
+        <ringGeometry args={[0.088, 0.11, 32]} />
+        <meshBasicMaterial color={color} depthTest={false} transparent />
+      </mesh>
+      <Text
+        renderOrder={22}
+        position-z={0.002}
+        fontSize={0.11}
+        fontWeight={800}
+        color={active ? '#1a1206' : color}
+        anchorX="center"
+        anchorY="middle"
+        material-depthTest={false}
+      >
+        {`#${n}`}
       </Text>
     </Billboard>
   );

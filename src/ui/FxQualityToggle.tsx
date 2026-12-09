@@ -1,27 +1,35 @@
 import type { CSSProperties } from 'react';
-import { useFxSettings } from '../fx/fxSettings';
+import { FX_QUALITY_ORDER, useFxSettings, type FxQuality } from '../fx/fxSettings';
 import { useCpuSpeed } from '../state/cpuSpeed';
 
+const QUALITY_LABEL: Record<FxQuality, string> = { performance: 'Performance', standard: 'Standard', high: 'High' };
+const QUALITY_HINT: Record<FxQuality, string> = {
+  performance: 'No shadows, lower resolution — best frame rate',
+  standard: 'Card shadows on (lighter shadow filtering)',
+  high: 'Shadows + bloom — may lower frame rate',
+};
+
 /**
- * Animation polish — settings pills (top-left). "Graphics" toggles the HDR
- * bloom post stack; "Motion" toggles reduced motion (no shake, tilt or sweeps);
- * the ▶▶ "CPU" pill speeds up the opponent's turn.
+ * Animation polish — settings pills (top-left). "Graphics" cycles Performance
+ * (no shadows, DPR 1) → Standard (shadows) → High (shadows + HDR bloom);
+ * "Motion" toggles reduced motion (no shake, tilt or sweeps); the ▶▶ "CPU" pill
+ * speeds up the opponent's turn.
  */
 export function FxQualityToggle() {
   const quality = useFxSettings((s) => s.quality);
   const setQuality = useFxSettings((s) => s.setQuality);
   const reduced = useFxSettings((s) => s.reducedMotion);
   const setReduced = useFxSettings((s) => s.setReducedMotion);
-  const high = quality === 'high';
+  const next = FX_QUALITY_ORDER[(FX_QUALITY_ORDER.indexOf(quality) + 1) % FX_QUALITY_ORDER.length];
   return (
     <div style={ROW}>
       <button
         type="button"
-        style={{ ...PILL, color: high ? ON : OFF }}
-        title={high ? 'Bloom on — may lower frame rate' : 'Bloom off — best performance'}
-        onClick={() => setQuality(high ? 'standard' : 'high')}
+        style={{ ...PILL, color: quality === 'performance' ? OFF : ON }}
+        title={`${QUALITY_HINT[quality]} — click for ${QUALITY_LABEL[next]}`}
+        onClick={() => setQuality(next)}
       >
-        Graphics: {high ? 'High' : 'Standard'}
+        Graphics: {QUALITY_LABEL[quality]}
       </button>
       <button
         type="button"
@@ -66,6 +74,9 @@ const ROW: CSSProperties = {
   left: 12,
   zIndex: 10,
   display: 'flex',
+  flexWrap: 'wrap',
+  // Wrap before reaching the centered score HUD on narrow windows.
+  maxWidth: 'calc(50vw - 170px)',
   gap: 8,
 };
 

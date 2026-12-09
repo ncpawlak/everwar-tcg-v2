@@ -5,7 +5,7 @@ import { costOptions, costPick, maxTargets, needsTarget, targetOptions } from '.
 import type { AbilityIR } from '../abilities/abilityIR';
 import { FRAME, TYPE_ACCENT, TYPE_LABEL } from '../cards/cardTheme';
 import type { Card, CardId } from '../state/types';
-import { CardFaceTile, CardThumb, EmptyNote, HeaderReadout, TacButton, TacticalPanel, TileGrid } from './tacticalUi';
+import { CardFaceTile, CardThumb, EmptyNote, HeaderReadout, TacButton, TacticalPanel, TileGrid, cardLocation } from './tacticalUi';
 
 /**
  * One- or two-step resolver for activated abilities that need player selection
@@ -30,11 +30,13 @@ export function AbilityTargetModal() {
   const cancel = s.cancelAbilityTargeting;
 
   const [picks, setPicks] = useState<CardId[]>([]);
+  const [revealSeen, setRevealSeen] = useState(false);
 
   // Reset the pick whenever the step (or the whole flow) changes.
   const step = at?.step ?? null;
   useEffect(() => {
     setPicks([]);
+    setRevealSeen(false);
   }, [step, at?.sourceCardId]);
 
   useEffect(() => {
@@ -69,6 +71,20 @@ export function AbilityTargetModal() {
       : `Click a card to inspect it, then Confirm to ${copy.verb}.`;
   if (reveal && ir.effect.kind === 'revealSetFromDeck') {
     const revealed = s.deck.slice(Math.max(0, s.deck.length - ir.effect.count));
+    if (!revealSeen) {
+      const cards = [...revealed].reverse().map(lookup).filter((c): c is Card => Boolean(c));
+      return (
+        <RevealStep
+          kicker="Activated Ability · Reveal"
+          title={at.abilityName}
+          accent="#ffb020"
+          cards={cards}
+          pickable={optionIds}
+          note={tiles.length ? 'Pulsing cards can be Normal Set next; the rest go to Replen.' : 'None can be Set; they all go to Replen.'}
+          onContinue={() => setRevealSeen(true)}
+        />
+      );
+    }
     const others = revealed.filter((id) => !optionIds.includes(id)).map((id) => lookup(id)?.name);
     subtitle = `Revealed the top ${revealed.length} cards. ${tiles.length ? 'Pick 1 to Normal Set; the rest go to Replen.' : 'Nothing can be Set; they all go to Replen.'}${others.length ? ` Also revealed: ${others.join(', ')}.` : ''}`;
   }
@@ -113,7 +129,7 @@ export function AbilityTargetModal() {
       ) : (
         <TileGrid columns={4}>
           {tiles.map((c) => (
-            <CardFaceTile key={c.id} card={c} selected={picks.includes(c.id)} onClick={() => pick(c.id)} />
+            <CardFaceTile key={c.id} card={c} location={cardLocation(s, c.id)} selected={picks.includes(c.id)} onClick={() => pick(c.id)} />
           ))}
         </TileGrid>
       )}
@@ -132,6 +148,7 @@ export function OnSetChoiceModal() {
   const cardsById = useGameStore((s) => s.cardsById);
   const opponentCards = useGameStore((s) => s.opponentCards);
   const resolve = useGameStore((s) => s.resolveOnSetChoice);
+  const where = useWhere();
   const [selected, setSelected] = useState<CardId | null>(null);
 
   useEffect(() => {
@@ -183,7 +200,7 @@ export function OnSetChoiceModal() {
     >
       <TileGrid columns={4}>
         {tiles.map((c) => (
-          <CardFaceTile key={c.id} card={c} selected={selected === c.id} onClick={() => setSelected(c.id)} />
+          <CardFaceTile key={c.id} card={c} location={where(c.id)} selected={selected === c.id} onClick={() => setSelected(c.id)} />
         ))}
       </TileGrid>
       {selectedCard && <CardDetail card={selectedCard} />}
@@ -201,6 +218,7 @@ export function SpellCostModal() {
   const sc = useGameStore((s) => s.spellCost);
   const cardsById = useGameStore((s) => s.cardsById);
   const resolve = useGameStore((s) => s.resolveSpellCost);
+  const where = useWhere();
   const [selected, setSelected] = useState<CardId | null>(null);
 
   useEffect(() => {
@@ -227,7 +245,7 @@ export function SpellCostModal() {
     >
       <TileGrid columns={4}>
         {tiles.map((c) => (
-          <CardFaceTile key={c.id} card={c} selected={selected === c.id} onClick={() => setSelected(c.id)} />
+          <CardFaceTile key={c.id} card={c} location={where(c.id)} selected={selected === c.id} onClick={() => setSelected(c.id)} />
         ))}
       </TileGrid>
       {selectedCard && <CardDetail card={selectedCard} />}
@@ -245,10 +263,13 @@ export function SpellChoiceModal() {
   const cardsById = useGameStore((s) => s.cardsById);
   const opponentCards = useGameStore((s) => s.opponentCards);
   const resolve = useGameStore((s) => s.resolveSpellChoice);
+  const where = useWhere();
   const [selected, setSelected] = useState<CardId | null>(null);
+  const [revealSeen, setRevealSeen] = useState(false);
 
   useEffect(() => {
     setSelected(null);
+    setRevealSeen(false);
   }, [sc?.sourceCardId, sc?.stepIndex, sc?.kind]);
 
   if (!sc) return null;
@@ -257,6 +278,20 @@ export function SpellChoiceModal() {
   const tiles = sc.options.map(lookup).filter((c): c is Card => Boolean(c));
   const selectedCard = selected ? lookup(selected) ?? null : null;
   const isReveal = sc.kind === 'reveal' || sc.kind === 'revealHeroes';
+  if (isReveal && !revealSeen) {
+    const cards = (sc.revealed ?? sc.options).map(lookup).filter((c): c is Card => Boolean(c));
+    return (
+      <RevealStep
+        kicker="Reveal"
+        title={source?.name ?? 'Ability'}
+        accent={TYPE_ACCENT.B}
+        cards={cards}
+        pickable={sc.options}
+        note={sc.options.length ? 'Pulsing cards can be picked next.' : 'None can be picked.'}
+        onContinue={() => setRevealSeen(true)}
+      />
+    );
+  }
   const others = (sc.revealed ?? []).filter((id) => !sc.options.includes(id)).map((id) => lookup(id)?.name);
   const subtitle = `${sc.prompt}.${others.length ? ` Also revealed: ${others.join(', ')}.` : ''}`;
 
@@ -281,10 +316,91 @@ export function SpellChoiceModal() {
     >
       <TileGrid columns={4}>
         {tiles.map((c) => (
-          <CardFaceTile key={c.id} card={c} selected={selected === c.id} onClick={() => setSelected(c.id)} />
+          <CardFaceTile key={c.id} card={c} location={where(c.id)} selected={selected === c.id} onClick={() => setSelected(c.id)} />
         ))}
       </TileGrid>
       {selectedCard && <CardDetail card={selectedCard} />}
+    </TacticalPanel>
+  );
+}
+
+/**
+ * A CPU effect revealed cards off its Deck: show them all, the ones it took
+ * pulsing. The CPU's turn waits until the player closes this.
+ */
+export function OpponentRevealModal() {
+  const rv = useGameStore((s) => s.opponentReveal);
+  const opponentCards = useGameStore((s) => s.opponentCards);
+  const close = useGameStore((s) => s.closeOpponentReveal);
+  if (!rv) return null;
+  const cards = rv.cards.map((id) => opponentCards[id]).filter((c): c is Card => Boolean(c));
+  const names = rv.picked.map((id) => opponentCards[id]?.name).filter(Boolean);
+  const note = names.length
+    ? `CPU took ${names.join(', ')} (pulsing) to ${rv.pickedTo}; the rest go to ${rv.rest}.`
+    : `CPU took nothing; they all go to ${rv.rest}.`;
+  return (
+    <RevealStep
+      kicker="CPU Reveal"
+      title={`${opponentCards[rv.sourceCardId]?.name ?? 'CPU'} — ${rv.abilityName}`}
+      accent={TYPE_ACCENT.B}
+      cards={cards}
+      pickable={rv.picked}
+      note={note}
+      onContinue={close}
+    />
+  );
+}
+
+/** Zone lookup for the Hand / Field badge on each pick tile. */
+function useWhere() {
+  const s = useGameStore((st) => st);
+  return (id: CardId) => cardLocation(s, id);
+}
+
+/**
+ * Step 1 of a "reveal the top X" effect: every revealed card, face-up, with the
+ * ones that can be picked next pulsing. Click a card to read it; Continue opens
+ * the pick window (step 2).
+ */
+function RevealStep({
+  title,
+  kicker,
+  accent,
+  cards,
+  pickable,
+  note,
+  onContinue,
+}: {
+  title: string;
+  kicker: string;
+  accent: string;
+  cards: Card[];
+  pickable: CardId[];
+  note: string;
+  onContinue: () => void;
+}) {
+  const [inspect, setInspect] = useState<CardId | null>(null);
+  const shown = cards.find((c) => c.id === inspect) ?? null;
+  return (
+    <TacticalPanel
+      kicker={kicker}
+      title={title}
+      accent={accent}
+      subtitle={`Revealed ${cards.length} card${cards.length === 1 ? '' : 's'}. ${note}`}
+      footer={<TacButton onClick={onContinue}>Continue</TacButton>}
+    >
+      <TileGrid columns={4}>
+        {cards.map((c) => (
+          <CardFaceTile
+            key={c.id}
+            card={c}
+            alert={pickable.includes(c.id)}
+            selected={inspect === c.id}
+            onClick={() => setInspect(c.id)}
+          />
+        ))}
+      </TileGrid>
+      {shown && <CardDetail card={shown} />}
     </TacticalPanel>
   );
 }

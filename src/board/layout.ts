@@ -258,6 +258,11 @@ export function opponentDeckPose(indexFromBottom: number): Pose {
   return mirrorPose(deckCardPose(indexFromBottom));
 }
 
+/** Opponent mid-shuffle pose (mirror of the player's `deckSpreadPose`). */
+export function opponentDeckSpreadPose(indexFromBottom: number): Pose {
+  return mirrorPose(deckSpreadPose(indexFromBottom));
+}
+
 /** Where a summoned opponent card flies IN from: the center of the opponent's
  * hand fan, facing the camera — so the reveal reads as lifting the card out of
  * its hand up into the centered showcase, instead of popping in. */

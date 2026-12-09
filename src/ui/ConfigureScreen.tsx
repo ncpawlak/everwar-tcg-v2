@@ -73,6 +73,7 @@ const COLUMNS: Column[] = [
   { label: 'Level', sort: 'level', numeric: true, render: stat('level') },
   { label: 'HP', sort: 'hp', numeric: true, render: stat('hp') },
   { label: 'DMG', sort: 'dmg', numeric: true, render: stat('dmg') },
+  { label: 'Miss DMG', sort: 'missDmg', numeric: true, render: stat('missDmg') },
   { label: 'ACC', sort: 'acc', numeric: true, render: stat('acc') },
   { label: 'Armor Bars', sort: 'armorBars', numeric: true, render: stat('armorBars') },
   { label: 'Armor', sort: 'armor', numeric: true, render: stat('armor') },

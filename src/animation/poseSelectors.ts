@@ -1,7 +1,7 @@
-import type { GameState, CardId, OppSlotId, Pose } from '../state/types';
+import type { GameState, CardId, OppSlotId, Pose, SlotId } from '../state/types';
 import type { SpringConfig } from '@react-spring/three';
 import { SLOT_IDS } from '../state/cardData';
-import { deckCardPose, deckSpreadPose, handCardPoses, slotCardPose, graveyardCardPose, replenCardPose, summonShowcasePose, SUMMON_SHOWCASE_SCALE, FAN_UP, opponentSlotCardPose, opponentBSlotCardPose, opponentCSlotCardPose, opponentGraveyardCardPose } from '../board/layout';
+import { deckCardPose, deckSpreadPose, handCardPoses, slotCardPose, graveyardCardPose, replenCardPose, summonShowcasePose, SUMMON_SHOWCASE_SCALE, FAN_UP, opponentSlotCardPose, opponentBSlotCardPose, opponentCSlotCardPose, opponentGraveyardCardPose, opponentReplenCardPose } from '../board/layout';
 import { BOARD_CARD_SCALE, CARD_HEIGHT, OPP_SLOT_IDS } from '../board/boardConfig';
 import { DRAG_LIFT, SPRING } from './motionConfig';
 
@@ -55,6 +55,51 @@ export function selectCardVisual(
     };
   }
 
+  // Hand card an enemy effect just took: hold it (raised a little) in its old
+  // fan spot while it waits / flashes; then it springs to its pile.
+  const taken = state.handTargets?.find((t) => t.cardId === cardId && t.side === 'player' && t.phase !== 'travel');
+  if (taken) {
+    const pose = handCardPoses(taken.fromCount)[taken.fromIndex];
+    return {
+      pose: {
+        position: [
+          pose.position[0] + FAN_UP[0] * HOVER_LIFT * 0.5,
+          pose.position[1] + FAN_UP[1] * HOVER_LIFT * 0.5,
+          pose.position[2] + FAN_UP[2] * HOVER_LIFT * 0.5,
+        ],
+        rotation: pose.rotation,
+      },
+      faceUp: true,
+      zone: 'hand',
+      config: SPRING.hand,
+      scale: 1,
+    };
+  }
+
+  // A card an ability just moved off the field waits in its slot for its beat.
+  const held = state.fieldHolds?.find((h) => h.cardId === cardId && h.side === 'player');
+  if (held) {
+    return {
+      pose: slotCardPose(held.slot as SlotId),
+      faceUp: true,
+      zone: 'board',
+      config: SPRING.snap,
+      scale: BOARD_CARD_SCALE,
+    };
+  }
+
+  // A card an ability pulled off the Deck waits face-down on it for its beat.
+  const pulled = state.deckHolds?.find((h) => h.cardId === cardId && h.side === 'player');
+  if (pulled) {
+    return {
+      pose: deckCardPose(pulled.index),
+      faceUp: false,
+      zone: 'deck',
+      config: SPRING.draw,
+      scale: BOARD_CARD_SCALE,
+    };
+  }
+
   // Board (occupies a slot)
   for (const slotId of SLOT_IDS) {
     if (state.board[slotId] === cardId) {
@@ -81,9 +126,13 @@ export function selectCardVisual(
   }
 
   // In hand — fan layout, with an optional hover lift straight up on screen.
-  const handIndex = state.hand.indexOf(cardId);
+  // Cards still held on the Deck join the fan on their beat.
+  const hand = state.deckHolds?.some((h) => h.side === 'player')
+    ? state.hand.filter((id) => !state.deckHolds!.some((h) => h.cardId === id && h.side === 'player'))
+    : state.hand;
+  const handIndex = hand.indexOf(cardId);
   if (handIndex >= 0) {
-    const pose = handCardPoses(state.hand.length)[handIndex];
+    const pose = handCardPoses(hand.length)[handIndex];
     const lifted =
       hoveredCardId === cardId
         ? {
@@ -105,7 +154,7 @@ export function selectCardVisual(
       pose: graveyardCardPose(graveIndex),
       faceUp: true,
       zone: 'graveyard',
-      config: SPRING.snap,
+      config: SPRING.pile,
       scale: BOARD_CARD_SCALE,
     };
   }
@@ -117,14 +166,16 @@ export function selectCardVisual(
       pose: replenCardPose(replenIndex),
       faceUp: true,
       zone: 'replen',
-      config: SPRING.snap,
+      config: SPRING.pile,
       scale: BOARD_CARD_SCALE,
     };
   }
 
   // Otherwise in the deck (face down, board scale). During a shuffle the deck
   // splits into two lifted piles (spread pose) before collapsing back.
-  const deckIndex = state.deck.indexOf(cardId);
+  // A card in no zone (revealed off the Deck, awaiting a pick) waits on top.
+  const at = state.deck.indexOf(cardId);
+  const deckIndex = at >= 0 ? at : state.deck.length;
   return {
     pose: state.deckSpread ? deckSpreadPose(deckIndex) : deckCardPose(deckIndex),
     faceUp: false,
@@ -156,6 +207,26 @@ export function selectOpponentCardVisual(
       scale: SUMMON_SHOWCASE_SCALE,
     };
   }
+  // A CPU Hand card an effect just took is drawn by OpponentHand's flash/glide
+  // until it lands, so it doesn't pop straight into the GY here.
+  if (state.handTargets?.some((t) => t.cardId === cardId && t.side === 'opponent')) return null;
+  // A card an ability pulled off the CPU Deck stays hidden in it until its beat.
+  if (state.deckHolds?.some((h) => h.cardId === cardId && h.side === 'opponent')) return null;
+  // A card an ability just moved off the field waits in its slot for its beat.
+  const held = state.fieldHolds?.find((h) => h.cardId === cardId && h.side === 'opponent');
+  if (held) {
+    const n = Number(held.slot.slice(-1));
+    return {
+      pose: held.slot.startsWith('OB')
+        ? opponentBSlotCardPose(n)
+        : held.slot.startsWith('OC')
+          ? opponentCSlotCardPose(n)
+          : opponentSlotCardPose(held.slot as OppSlotId),
+      zone: 'board',
+      config: SPRING.snap,
+      scale: BOARD_CARD_SCALE,
+    };
+  }
   for (const slot of OPP_SLOT_IDS) {
     if (state.opponentBoard[slot] === cardId) {
       return {
@@ -171,7 +242,17 @@ export function selectOpponentCardVisual(
     return {
       pose: opponentGraveyardCardPose(graveIndex),
       zone: 'graveyard',
-      config: SPRING.snap,
+      config: SPRING.pile,
+      scale: BOARD_CARD_SCALE,
+    };
+  }
+  // CPU Replen stays visible until its End-phase shuffle.
+  const replenIndex = state.opponentReplen.indexOf(cardId);
+  if (replenIndex >= 0) {
+    return {
+      pose: opponentReplenCardPose(replenIndex),
+      zone: 'graveyard',
+      config: SPRING.pile,
       scale: BOARD_CARD_SCALE,
     };
   }

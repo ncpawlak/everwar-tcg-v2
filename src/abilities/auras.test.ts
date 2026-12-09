@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { collectAuras, auraStatDelta, projectingAuraCardIds } from './auras';
+import { collectAuras, collectLivePassives, auraStatDelta, projectingAuraCardIds } from './auras';
 import type { Card } from '../state/types';
 
 const ECHO_ASSIST =
@@ -137,5 +137,14 @@ describe('P8 aura runtime', () => {
     expect(ids.size).toBe(1);
     expect(ids.has('h1')).toBe(true);
     expect(ids.has('h2')).toBe(false);
+  });
+
+  it('rule-style passives (Comm Jam) count as live; unmet conditions do not', () => {
+    const jam = hero('k1', 'Killswitch', [
+      'Comm Jam: While this Hero is on your field, your opponent cannot activate Continuous Ability Cards.',
+    ]);
+    expect(collectLivePassives([jam])).toEqual([{ sourceId: 'k1', name: 'Comm Jam' }]);
+    expect(projectingAuraCardIds([jam]).has('k1')).toBe(true);
+    expect(collectLivePassives([hero('d1', 'Devil Dog Scout', [SANDSTORM])])).toEqual([]);
   });
 });

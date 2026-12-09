@@ -31,12 +31,15 @@ export function TributeModal() {
   const [selected, setSelected] = useState<SlotId[]>([]);
   // C slot of the one material Equipment to keep on the new Hero (optional).
   const [keepSlot, setKeepSlot] = useState<SlotId | null>(null);
+  // Step 2 (only when a material carries Equipment): pick 1 to keep, or Skip.
+  const [step, setStep] = useState<'materials' | 'equip'>('materials');
 
   // Reset the selection whenever a new tribute prompt opens.
   const pendingCardId = pending?.cardId ?? null;
   useEffect(() => {
     setSelected([]);
     setKeepSlot(null);
+    setStep('materials');
   }, [pendingCardId]);
 
   useEffect(() => {
@@ -90,6 +93,55 @@ export function TributeModal() {
     return eq ? [{ slot: c, card: eq }] : [];
   });
 
+  if (step === 'equip' && keepable.length > 0) {
+    return (
+      <TacticalPanel
+        kicker={`${setMethod} · Keep Equipment`}
+        title={
+          <>
+            {card.name}
+            <span style={{ color: FRAME.inkMute }}> · Lv {need}</span>
+          </>
+        }
+        accent={card.commander ? FRAME.hazard : TYPE_ACCENT.A}
+        onBackdrop={() => cancelTributeSummon()}
+        right={<CardThumb card={card} height={46} />}
+        subtitle={
+          <>
+            Your materials carry Equipment. Keep up to <b style={{ color: FRAME.ink }}>1</b> on {card.name}, or skip —
+            the rest go to the {destination} with their Hero.
+          </>
+        }
+        footer={
+          <>
+            <TacButton variant="ghost" onClick={() => setStep('materials')}>
+              Back
+            </TacButton>
+            <TacButton variant="ghost" onClick={() => confirmTributeSummon(selected, null)}>
+              Skip
+            </TacButton>
+            <TacButton disabled={!keepSlot} onClick={() => keepSlot && confirmTributeSummon(selected, keepSlot)}>
+              Keep &amp; {setMethod}
+            </TacButton>
+          </>
+        }
+      >
+        <TileGrid columns={4}>
+          {keepable.map(({ slot, card: eq }) => (
+            <CardFaceTile
+              key={slot}
+              card={eq}
+              selected={keepSlot === slot}
+              onClick={() => setKeepSlot(keepSlot === slot ? null : slot)}
+              title={eq.name}
+              location="field"
+            />
+          ))}
+        </TileGrid>
+      </TacticalPanel>
+    );
+  }
+
   return (
     <TacticalPanel
       kicker={card.commander ? 'Commit Set · Commander' : 'Replen Set'}
@@ -121,8 +173,11 @@ export function TributeModal() {
           <TacButton variant="ghost" onClick={() => cancelTributeSummon()}>
             Cancel
           </TacButton>
-          <TacButton disabled={!ready} onClick={() => ready && confirmTributeSummon(selected, keepSlot)}>
-            {setMethod}
+          <TacButton
+            disabled={!ready}
+            onClick={() => ready && (keepable.length > 0 ? setStep('equip') : confirmTributeSummon(selected, null))}
+          >
+            {keepable.length > 0 ? 'Next' : setMethod}
           </TacButton>
         </>
       }
@@ -143,46 +198,13 @@ export function TributeModal() {
                 selected={selected.includes(m.slotId)}
                 onClick={() => toggle(m.slotId)}
                 title={`${mc.name} — Level ${m.level}`}
+                location="field"
               >
                 <span style={LEVEL_TAG_STYLE}>LV {m.level}</span>
               </CardFaceTile>
             );
           })}
         </TileGrid>
-      )}
-
-      {keepable.length > 0 && (
-        <div style={KEEP_STYLE}>
-          <div style={KEEP_LABEL_STYLE}>
-            Keep 1 Equipment (optional) — it moves to {card.name}
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            {keepable.map(({ slot, card: eq }) => {
-              const on = keepSlot === slot;
-              return (
-                <button
-                  key={slot}
-                  type="button"
-                  className="ew-btn"
-                  onClick={() => setKeepSlot(on ? null : slot)}
-                  style={{
-                    ...KEEP_CHIP_STYLE,
-                    borderColor: on ? FRAME.brassHi : FRAME.metalHi,
-                    boxShadow: on ? `0 0 10px ${FRAME.brass}99` : 'none',
-                  }}
-                  title={eq.name}
-                >
-                  <CardThumb card={eq} height={34} />
-                  <span style={{ textAlign: 'left' }}>
-                    <span style={{ display: 'block', fontWeight: 700 }}>{eq.name}</span>
-                    {eq.subType ? <span style={{ color: FRAME.inkMute, fontSize: 11 }}>{eq.subType}</span> : null}
-                  </span>
-                  {on && <span style={{ color: FRAME.brassHi, fontWeight: 800 }}>✓ KEEP</span>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
       )}
     </TacticalPanel>
   );
@@ -251,32 +273,4 @@ const METER_CELL_STYLE: CSSProperties = {
   height: 8,
   transform: 'skewX(-20deg)',
   border: `1px solid ${FRAME.metalHi}`,
-};
-
-const KEEP_STYLE: CSSProperties = {
-  margin: '0 20px 14px',
-  padding: '10px 12px',
-  border: `1px solid ${FRAME.metalHi}66`,
-  background: `${FRAME.metalLo}aa`,
-};
-
-const KEEP_LABEL_STYLE: CSSProperties = {
-  fontSize: 11,
-  letterSpacing: 1.5,
-  textTransform: 'uppercase',
-  color: FRAME.inkDim,
-  marginBottom: 8,
-};
-
-const KEEP_CHIP_STYLE: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  padding: '4px 10px 4px 4px',
-  background: FRAME.plate,
-  color: FRAME.ink,
-  border: '1px solid',
-  fontFamily: FONT_STACK,
-  fontSize: 12,
-  cursor: 'pointer',
 };

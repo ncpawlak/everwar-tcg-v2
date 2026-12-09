@@ -2,6 +2,7 @@ import type { CardId, GameState, SlotId } from './types';
 import { SLOT_IDS } from './cardData';
 import { canAffordTribute, canDropCard, requiresTribute } from '../board/slotRules';
 import { equipAllowedOn, playerAbilityCardBlocked, playerCanPlayNow } from '../abilities/cardRules';
+import { playerInputLocked } from './inputLock';
 
 /**
  * Whether the player could play this hand card right now — the same gates
@@ -13,6 +14,7 @@ export function handCardPlayable(s: GameState, cardId: CardId): boolean {
   if (!card || !s.hand.includes(cardId)) return false;
   if (!playerCanPlayNow(s, card)) return false;
   if (s.pendingTribute || s.pendingSummon) return false;
+  if (playerInputLocked(s)) return false;
   if (card.type === 'B' && playerAbilityCardBlocked(s, card)) return false;
   if (requiresTribute(card)) return canAffordTribute(s.board, s.cardsById, card, s);
   return SLOT_IDS.some((slot) => {
