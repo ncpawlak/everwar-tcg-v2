@@ -48,11 +48,13 @@ export function GameScene() {
       <ambientLight intensity={shadows ? 0.25 : 0.4} />
       {/* Warm key light (casts the card shadows on Standard/High). */}
       <directionalLight
+        key={highQuality ? 'key-hi' : 'key-std'}
         position={[3.5, 8, 5]}
         intensity={shadows ? 1.35 : 1.5}
         color="#fff1de"
         castShadow={shadows}
-        shadow-mapSize={[2048, 2048]}
+        shadow-mapSize={highQuality ? [2048, 2048] : [1024, 1024]}
+        shadow-radius={3}
         shadow-camera-left={-8}
         shadow-camera-right={8}
         shadow-camera-top={8}

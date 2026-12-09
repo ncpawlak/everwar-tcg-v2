@@ -5,7 +5,7 @@ import { useCpuSpeed } from '../state/cpuSpeed';
 const QUALITY_LABEL: Record<FxQuality, string> = { performance: 'Performance', standard: 'Standard', high: 'High' };
 const QUALITY_HINT: Record<FxQuality, string> = {
   performance: 'No shadows, lower resolution — best frame rate',
-  standard: 'Card shadows on',
+  standard: 'Card shadows on (lighter shadow filtering)',
   high: 'Shadows + bloom — may lower frame rate',
 };
 
@@ -74,6 +74,9 @@ const ROW: CSSProperties = {
   left: 12,
   zIndex: 10,
   display: 'flex',
+  flexWrap: 'wrap',
+  // Wrap before reaching the centered score HUD on narrow windows.
+  maxWidth: 'calc(50vw - 170px)',
   gap: 8,
 };
 

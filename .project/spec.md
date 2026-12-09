@@ -198,7 +198,7 @@ The CPU uses the same rules modules and card engines as the player. Difficulty s
 ## 11. Presentation
 
 - Painted procedural card faces, backs and playmat; there is no illustrated art. The hand stays full size; board cards are scaled down.
-- **Graphics: Standard / High** toggle (High adds half-resolution bloom; `?nofx` forces it off). **Motion: Full / Reduced** toggle (Reduced removes camera shake, shockwaves, hand tilt and banner slides). **CPU: 1× / 2× / 3×** (▶▶ pill) runs the CPU's turn faster: its phase steps, plays, dice, End pause and banners. The player's turn and the CPU's choices stay the same. All three settings are saved locally.
+- **Graphics: Performance / Standard / High** toggle. Performance has no shadows and renders at 1× resolution. Standard uses PCF shadows with a 1024 map and renders at up to 1.25× resolution. High uses soft shadows with a 2048 map, renders at up to 1.5× resolution and adds half-resolution bloom (`?nofx` forces bloom off). **Motion: Full / Reduced** toggle (Reduced removes camera shake, shockwaves, hand tilt and banner slides). **CPU: 1× / 2× / 3×** (▶▶ pill) runs the CPU's turn faster: its phase steps, plays, dice, End pause and banners. The player's turn and the CPU's choices stay the same. All three settings are saved locally.
 - UI rule: **flashing = you can act here**, **solid = a state is on**.
 - FX: summon god-rays, landing impact, attack lunge and recoil, impact sparks, damage numbers, destruction burst, and a full-width turn-change sweep.
 - **Input is mouse-only** (Escape closes modals). There is no audio.

@@ -37,12 +37,15 @@ const VIGNETTE_STYLE: CSSProperties = {
  * camera published by ThreeBridge.
  */
 export function App() {
-  const performance = useFxSettings((s) => s.quality === 'performance');
+  const quality = useFxSettings((s) => s.quality);
+  const performance = quality === 'performance';
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
       <Canvas
-        shadows={!performance}
-        dpr={performance ? 1 : [1, 1.5]}
+        // Standard: plain PCF (softened via shadow-radius) and a lower DPR cap;
+        // soft PCF at DPR 1.5 costs ~20% frame rate on integrated GPUs.
+        shadows={performance ? false : quality === 'high' ? 'soft' : 'percentage'}
+        dpr={performance ? 1 : quality === 'high' ? [1, 1.5] : [1, 1.25]}
         camera={{ position: CAMERA_POSITION, fov: CAMERA_FOV, near: 1, far: 60 }}
         style={{ width: '100%', height: '100%' }}
         onCreated={({ camera }) => camera.lookAt(...CAMERA_TARGET)}
