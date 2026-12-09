@@ -62,6 +62,9 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
         armorBars: state.currentArmorBars[cardId],
         faceHidden: !visual.faceUp || buriedInPile(state.graveyard, cardId) || buriedInPile(state.replen, cardId),
         targeted: !!state.handTargets?.some((t) => t.cardId === cardId && t.side === 'player' && t.phase === 'flash'),
+        // Catalog-only cards (cardsById holds the whole catalog for lookups) sit
+        // in no zone; drawing them under the deck was pure wasted GPU work.
+        loose: visual.zone === 'deck' && !state.deck.includes(cardId),
         ...handFlags(state, cardId),
       };
     }),
@@ -72,6 +75,7 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
     [v.px, v.py, v.pz, v.rx, v.ry, v.rz],
   );
 
+  if (v.loose) return null;
   return (
     <MotionCard pose={pose} config={v.config} scale={v.scale} fxKey={playerFxKey(cardId)}>
       <HandTilt active={v.tilt}>

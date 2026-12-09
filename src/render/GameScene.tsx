@@ -37,18 +37,21 @@ export function GameScene() {
   const cardsById = useGameStore((s) => s.cardsById);
   const cardIds = Object.keys(cardsById);
   const highQuality = useFxSettings((s) => s.quality === 'high');
+  // Performance tier: no shadow pass, so lift the fill a little to keep the
+  // field as bright as the shadowed look.
+  const shadows = useFxSettings((s) => s.quality !== 'performance');
 
   return (
     <>
       <ThreeBridge />
-      <hemisphereLight args={['#c8dcff', '#2a2014', 0.7]} />
-      <ambientLight intensity={0.25} />
-      {/* Warm key light (casts the card shadows). */}
+      <hemisphereLight args={['#c8dcff', '#2a2014', shadows ? 0.7 : 0.85]} />
+      <ambientLight intensity={shadows ? 0.25 : 0.4} />
+      {/* Warm key light (casts the card shadows on Standard/High). */}
       <directionalLight
         position={[3.5, 8, 5]}
-        intensity={1.35}
+        intensity={shadows ? 1.35 : 1.5}
         color="#fff1de"
-        castShadow
+        castShadow={shadows}
         shadow-mapSize={[2048, 2048]}
         shadow-camera-left={-8}
         shadow-camera-right={8}

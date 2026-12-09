@@ -6,10 +6,14 @@ import { create } from 'zustand';
  */
 
 /**
- * standard = direct render (no post stack); high = HDR bloom composer, which
- * roughly halves frame rate on integrated GPUs.
+ * performance = no shadows, DPR 1, brighter fill to make up for the missing
+ * shadow contrast; standard = shadow-casting key light, DPR up to 1.5 (no post
+ * stack); high = standard + HDR bloom composer, which roughly halves frame rate
+ * on integrated GPUs.
  */
-export type FxQuality = 'standard' | 'high';
+export type FxQuality = 'performance' | 'standard' | 'high';
+
+export const FX_QUALITY_ORDER: readonly FxQuality[] = ['performance', 'standard', 'high'];
 
 export interface FxSettings {
   /** Cut camera shake, hit-stop and large particle bursts. */
@@ -56,7 +60,7 @@ const saved = loadSaved();
 export const useFxSettings = create<FxSettings>((set) => ({
   reducedMotion: initialReducedMotion(saved),
   shake: 1,
-  quality: saved.quality === 'high' ? 'high' : 'standard',
+  quality: saved.quality && FX_QUALITY_ORDER.includes(saved.quality) ? saved.quality : 'standard',
   setReducedMotion: (on) => {
     save({ reducedMotion: on });
     set({ reducedMotion: on });

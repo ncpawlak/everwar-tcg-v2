@@ -19,6 +19,7 @@ import { MulliganModal } from '../ui/MulliganModal';
 import { CoinFlip } from '../ui/CoinFlip';
 import { CAMERA_FOV, CAMERA_POSITION, CAMERA_TARGET } from '../board/boardConfig';
 import { FxQualityToggle } from '../ui/FxQualityToggle';
+import { useFxSettings } from '../fx/fxSettings';
 
 const VIGNETTE_STYLE: CSSProperties = {
   position: 'absolute',
@@ -35,11 +36,12 @@ const VIGNETTE_STYLE: CSSProperties = {
  * camera published by ThreeBridge.
  */
 export function App() {
+  const performance = useFxSettings((s) => s.quality === 'performance');
   return (
     <div style={{ position: 'relative', width: '100vw', height: '100vh' }}>
       <Canvas
-        shadows
-        dpr={[1, 1.5]}
+        shadows={!performance}
+        dpr={performance ? 1 : [1, 1.5]}
         camera={{ position: CAMERA_POSITION, fov: CAMERA_FOV, near: 1, far: 60 }}
         style={{ width: '100%', height: '100%' }}
         onCreated={({ camera }) => camera.lookAt(...CAMERA_TARGET)}
