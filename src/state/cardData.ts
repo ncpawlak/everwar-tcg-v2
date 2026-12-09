@@ -534,11 +534,14 @@ export function createDeckState(
   playerDeck: readonly DeckEntry[],
   opponentDecklist: readonly DeckEntry[],
   rand: () => number = Math.random,
+  dealOpponentHand = true,
 ): Pick<GameState, 'cardsById' | 'deck' | 'opponentCards' | 'opponentDeck' | 'opponentHand'> {
   const { cardsById, deck } = createInitialCards(rand, playerDeck);
   const oppDeck = createOpponentDeck(rand, opponentDecklist);
   const opponentDeck = [...oppDeck.deck];
-  const opponentHand = opponentDeck.splice(opponentDeck.length - OPENING_HAND_SIZE, OPENING_HAND_SIZE).reverse();
+  const opponentHand = dealOpponentHand
+    ? opponentDeck.splice(opponentDeck.length - OPENING_HAND_SIZE, OPENING_HAND_SIZE).reverse()
+    : [];
   return { cardsById, deck, opponentCards: oppDeck.cards, opponentDeck, opponentHand };
 }
 
@@ -549,8 +552,9 @@ export function createInitialState(
   rand: () => number = Math.random,
   playerDeck: readonly DeckEntry[] = ECHO_OVERWATCH_DECK,
   opponentDecklist: readonly DeckEntry[] = ZERO_HOUR_DECK,
+  dealOpponentHand = true,
 ): GameState {
-  const { cardsById, deck, opponentCards, opponentDeck, opponentHand } = createDeckState(playerDeck, opponentDecklist, rand);
+  const { cardsById, deck, opponentCards, opponentDeck, opponentHand } = createDeckState(playerDeck, opponentDecklist, rand, dealOpponentHand);
   const { opponentBoard } = createInitialOpponents();
   return {
     cardsById,
@@ -560,6 +564,8 @@ export function createInitialState(
     graveyard: [],
     replen: [],
     deckSpread: false,
+    opponentDeckSpread: false,
+    coinFlip: null,
     dragging: null,
     hoveredCardId: null,
     selectedCardId: null,

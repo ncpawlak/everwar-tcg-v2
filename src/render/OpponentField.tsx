@@ -4,8 +4,10 @@ import {
   OPP_PLACEHOLDER_ZONES,
   slotTypeLabel,
 } from '../board/boardConfig';
-import { opponentDeckPose } from '../board/layout';
-import { CardBack } from './CardBack';
+import { opponentDeckPose, opponentDeckSpreadPose } from '../board/layout';
+import { MotionCard } from '../animation/MotionCard';
+import { SPRING } from '../animation/motionConfig';
+import { CardBackMesh } from './CardBack';
 import { SlotPad } from './SlotPad';
 import { useGameStore } from '../state/useGameStore';
 import type { SlotId } from '../state/types';
@@ -24,6 +26,7 @@ export function OpponentField() {
   // The face-down deck stack shrinks as the opponent draws, mirroring the
   // player's deck (which is drawn from the live `deck` array).
   const opponentDeckCount = useGameStore((s) => s.opponentDeck.length);
+  const spread = useGameStore((s) => !!s.opponentDeckSpread);
   return (
     <group>
       {/* Mirrored zone outlines for all 12 slots. */}
@@ -47,18 +50,18 @@ export function OpponentField() {
       })}
 
       {/* Face-down deck stack (mirrors the player's, so it sits top-left). Its
-          height tracks the live opponent deck so it shrinks as cards are drawn. */}
-      {Array.from({ length: opponentDeckCount }, (_, i) => {
-        const pose = opponentDeckPose(i);
-        return (
-          <CardBack
-            key={`deck-${i}`}
-            position={pose.position}
-            rotation={pose.rotation}
-            scale={0.72}
-          />
-        );
-      })}
+          height tracks the live opponent deck so it shrinks as cards are drawn,
+          and it riffles into two piles while shuffling. */}
+      {Array.from({ length: opponentDeckCount }, (_, i) => (
+        <MotionCard
+          key={`deck-${i}`}
+          pose={spread ? opponentDeckSpreadPose(i) : opponentDeckPose(i)}
+          config={spread ? SPRING.snap : SPRING.draw}
+          scale={0.72}
+        >
+          <CardBackMesh />
+        </MotionCard>
+      ))}
     </group>
   );
 }

@@ -65,7 +65,7 @@
 - **Locked decisions:**
   - Browser-first (desktop later) · mouse-only · procedural card faces.
   - 12 typed slots per side (A/B/C × 4), with slot type encoded in the slot id.
-  - Phase state machine Draw → Main → Battle → Resolution → End; the player always goes first.
+  - Phase state machine Draw → Main → Battle → Resolution → End. A coin flip after the opening shuffle, deal and mulligan decides who goes first; turn 1 has no Battle for either side.
   - Pure rules modules (`diceRules`, `armorCombat`, `combatStats`, `slotRules`, `targetLegality`).
   - Shared side-agnostic card engines in `src/cards/`.
   - Exact-level-sum tribute for Level 3+ Heroes and Commanders.

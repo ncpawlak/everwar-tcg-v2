@@ -16,6 +16,7 @@ import { ScoreHud } from '../ui/ScoreHud';
 import { NoticeToast } from '../ui/NoticeToast';
 import { StartScreen } from '../ui/StartScreen';
 import { MulliganModal } from '../ui/MulliganModal';
+import { CoinFlip } from '../ui/CoinFlip';
 import { CAMERA_FOV, CAMERA_POSITION, CAMERA_TARGET } from '../board/boardConfig';
 import { FxQualityToggle } from '../ui/FxQualityToggle';
 
@@ -68,6 +69,7 @@ export function App() {
       <CombatPromptModal />
       <SummonSlotPrompt />
       <MulliganModal />
+      <CoinFlip />
       <StartScreen />
     </div>
   );

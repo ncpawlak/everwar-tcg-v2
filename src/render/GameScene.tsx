@@ -13,7 +13,6 @@ import { OpponentBoard } from './OpponentBoard';
 import { OpponentField } from './OpponentField';
 import { OpponentHand } from './OpponentHand';
 import { TargetingArrows } from './TargetingArrows';
-import { OpeningDeal } from './OpeningDeal';
 import { AttackReadyFrames } from './AttackReadyFrames';
 import { AttackerChips } from './AttackerChips';
 import { FieldTurnHighlight } from './FieldTurnHighlight';
@@ -79,7 +78,6 @@ export function GameScene() {
       <CounterBadges />
       <DeckCounts />
       <DestructionFx />
-      <OpeningDeal />
       <GroundFx />
       <LandingFx />
       <CombatFx />

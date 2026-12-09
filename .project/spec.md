@@ -44,8 +44,8 @@ Three card families:
 - **Decks are 40 cards.** A decklist may hold **at most 1 copy of a Unique card**; building a deck with more throws an error.
 - **Playable decks:** **Echo Overwatch** (Coalition: Echo and Recon precision) and **Zero Hour** (Dictate: Zero control). The game opens on a **Start menu** with **Play** and **Configure** (§12). Play leads to deck selection, which has a Back button. The player picks a deck and the CPU plays the other. Two more lists, "Arctic Vanguard" and "Iron Dictate", exist in `cardData.ts` but aren't offered. There is no deckbuilder.
 - **Difficulty:** the player then picks **Easy**, **Normal** or **Hard** for the CPU (§10).
-- **Opening hand:** both decks are shuffled and each side gets **5 cards**. The player is offered **one mulligan**: Keep, or shuffle the hand back into the deck and draw 5 new cards. The CPU decides its own mulligan at the same moment (§10).
-- **The player always takes the first turn.**
+- **Opening:** nothing happens until both the deck and the difficulty are picked. Then both decks are **shuffled 3 times** (shown on the board), and both sides draw **5 cards** together. The player is offered **one mulligan**: Keep, or shuffle the hand back into the deck and draw 5 new cards. The CPU decides its own mulligan at the same moment (§10).
+- **Coin flip for the first turn:** after the mulligan, a coin flip (shown as an animated coin) decides who takes turn 1. Either side can go first.
 
 ## 5. Board
 
@@ -72,7 +72,7 @@ odd turns (1, 3, 5, …) and the CPU plays the even turns. The CPU turn runs on 
 
 1. **Draw:** if the hand has fewer than **6** cards, draw up to 6; otherwise draw **1**. Draw then moves on to Main by itself. Drawing from an empty deck does nothing; there is no deck-out loss.
 2. **Main:** Set Heroes, equip Equipment, play Main-timing Ability cards, use activated abilities.
-3. **Battle:** declare attacks and play Battle-timing Ability cards. **The game's first turn (the player's turn 1) has no Battle**: Main goes straight to End. The CPU's first turn (turn 2) does have a Battle.
+3. **Battle:** declare attacks and play Battle-timing Ability cards. **The game's first turn (turn 1, whoever won the coin flip) has no Battle**: Main goes straight to End. The second side's first turn (turn 2) does have a Battle.
 4. **Resolution:** each declared attacker rolls a d20 (§8) and its hits are applied. Eliminated Heroes and their linked Equipment go to the GY, and the attacker's side scores (§9). If a Hero still has an attack left (from abilities) and there is a legal target, play goes back to Battle; otherwise it moves on to End.
 5. **End:**
    - The side that just played scores the "no Heroes" check (§9).
@@ -176,7 +176,7 @@ Implemented in `diceRules.ts` (`baseMissDmg`, `outcomeDamage`, `resolveRoll`) an
 ## 9. Scoring and winning
 
 - **Elimination in combat:** when a Hero is eliminated in Resolution, the attacking side scores **points equal to that Hero's level**. Heroes removed by Ability effects (e.g. Unfortunate Standoff) don't score.
-- **Empty field:** when a side **ends its own turn with no Heroes** on its field, the **other side scores 3**. The check is skipped on turn 1 (the player's first turn).
+- **Empty field:** when a side **ends its own turn with no Heroes** on its field, the **other side scores 3**. The check is skipped on turn 1 (the game's first turn, whoever takes it).
 - **The first side to 15 points wins** (`WIN_POINTS`). All turn flow stops when someone wins.
 
 ## 10. CPU opponent

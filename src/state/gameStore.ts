@@ -67,10 +67,19 @@ import { continuousActivatableNow } from '../abilities/activated';
 import { activePinSlot, targetLegality } from './targetLegality';
 import type { SetKind } from '../abilities/abilityIR';
 import { OPP_SLOT_IDS } from '../board/boardConfig';
-import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
+import { MULTI_DRAW_STAGGER_MS, OPENING_DEAL_STAGGER_MS } from '../animation/motionConfig';
 
 /** How long (ms) the deck stays split into two piles before collapsing back. */
 export const SHUFFLE_SPREAD_MS = 300;
+
+/** Opening: both Decks riffle this many times before the deal. */
+export const OPENING_SHUFFLES = 3;
+/** Opening: pause (ms) between riffles, and before the deal starts. */
+export const OPENING_SHUFFLE_GAP_MS = 220;
+/** Opening: how long (ms) the coin spins before it lands. */
+export const COIN_FLIP_SPIN_MS = 1800;
+/** Opening: how long (ms) the landed coin shows its result before turn 1. */
+export const COIN_FLIP_RESULT_MS = 1300;
 
 /** How long (ms) a freshly set card is showcased over the field before it flies
  * down into its slot. */
@@ -386,6 +395,8 @@ export function createGameStore(
   options: GameStoreOptions = {},
 ): StoreApi<GameStore> {
   const fxq = createFxQueue();
+  /** Bumped by `reset` so a pending opening shuffle / deal / coin flip dies. */
+  let openingEpoch = 0;
   const store = createStore<GameStore>((set, get) => {
     /** Current CPU speed-up factor while the opponent's turn runs, else 1. */
     const cpuPace = () =>
@@ -1477,6 +1488,62 @@ export function createGameStore(
       };
 
       /**
+       * Opening, once the deck and difficulty are picked: both Decks riffle a
+       * few times, both sides draw their opening hand together, then the
+       * Keep/Mulligan prompt opens. Timers die with `reset` (epoch bump).
+       */
+      const startOpening = () => {
+        const epoch = openingEpoch;
+        const at = (ms: number, fn: () => void) =>
+          globalThis.setTimeout(() => {
+            if (epoch === openingEpoch) fn();
+          }, ms);
+        const round = SHUFFLE_SPREAD_MS + OPENING_SHUFFLE_GAP_MS;
+        for (let k = 0; k < OPENING_SHUFFLES; k++) {
+          at(k * round, () => set({ deckSpread: true, opponentDeckSpread: true }));
+          at(k * round + SHUFFLE_SPREAD_MS, () =>
+            set((s) => ({
+              deck: shuffleArray(s.deck),
+              opponentDeck: shuffleArray(s.opponentDeck),
+              deckSpread: false,
+              opponentDeckSpread: false,
+            })),
+          );
+        }
+        const dealAt = OPENING_SHUFFLES * round + OPENING_SHUFFLE_GAP_MS;
+        for (let i = 0; i < OPENING_HAND_SIZE; i++) {
+          at(dealAt + i * OPENING_DEAL_STAGGER_MS, () => {
+            const s = get();
+            if (s.hand.length < OPENING_HAND_SIZE && s.deck.length > 0) s.drawCard();
+            if (get().opponentHand.length < OPENING_HAND_SIZE) drawOpponentCard();
+          });
+        }
+        at(dealAt + OPENING_HAND_SIZE * OPENING_DEAL_STAGGER_MS + 450, () => get().offerMulligan());
+      };
+
+      /** Flip for the first turn, show the result, then start that side's turn 1. */
+      const startCoinFlip = () => {
+        if (get().coinFlip || get().phaseAnnounce !== 0) return;
+        const epoch = openingEpoch;
+        const winner = Math.random() < 0.5 ? 'player' : 'opponent';
+        set({ coinFlip: { winner, landed: false } });
+        globalThis.setTimeout(() => {
+          if (epoch === openingEpoch && get().coinFlip) set({ coinFlip: { winner, landed: true } });
+        }, COIN_FLIP_SPIN_MS);
+        globalThis.setTimeout(() => {
+          if (epoch !== openingEpoch || !get().coinFlip) return;
+          set({ coinFlip: null });
+          if (winner === 'player') {
+            goToPhase('draw');
+          } else {
+            // runOpponentTurn advances the turn, so the CPU's first turn is turn 1.
+            set({ turn: 0 });
+            runOpponentTurn();
+          }
+        }, COIN_FLIP_SPIN_MS + COIN_FLIP_RESULT_MS);
+      };
+
+      /**
        * Reveal-and-clear a just-played opponent card: it's showcased face-up
        * center-screen (its reveal) then springs to its slot.
        */
@@ -1879,6 +1946,11 @@ export function createGameStore(
        *  time, then declare attacks and run Resolution. */
       const opponentBattlePhase = (played: Record<CardType, number>) => {
         if (!oppActive() || get().winner) return;
+        // The game's first turn has no Battle, whoever takes it: Main → End.
+        if (get().turn === 1) {
+          finishOpponentTurn();
+          return;
+        }
         set((s) => ({ phase: 'battle', phaseAnnounce: s.phaseAnnounce + 1 }));
         const easy = cpuDifficulty() === 'easy';
         const next = () => {
@@ -2660,13 +2732,18 @@ export function createGameStore(
 
     beginDrawPhase: () => goToPhase('draw'),
 
-    chooseDifficulty: (d) => set((s) => (s.difficulty ? s : { difficulty: d })),
+    chooseDifficulty: (d) => {
+      if (get().difficulty) return;
+      set({ difficulty: d });
+      startOpening();
+    },
 
     chooseDeck: (id) =>
       set((s) =>
         s.playerDeckId || s.difficulty
           ? s
-          : { playerDeckId: id, ...createDeckState(PLAYABLE_DECKS[id].list, PLAYABLE_DECKS[otherDeck(id)].list) },
+          : // The CPU's opening hand is dealt with the player's, after the shuffle.
+            { playerDeckId: id, ...createDeckState(PLAYABLE_DECKS[id].list, PLAYABLE_DECKS[otherDeck(id)].list, Math.random, false) },
       ),
 
     offerMulligan: () => set((s) => (s.mulligan === null && s.phaseAnnounce === 0 ? { mulligan: 'offer' } : s)),
@@ -2683,15 +2760,13 @@ export function createGameStore(
         });
       }
       if (!take) {
-        goToPhase('draw');
+        startCoinFlip();
         return;
       }
       beginShuffle((st) => ({ deck: [...st.deck, ...st.hand], hand: [], hoveredCardId: null }));
       const redrawAt = SHUFFLE_SPREAD_MS + 250;
       setTimeout(() => drawStaggered(OPENING_HAND_SIZE), redrawAt);
-      setTimeout(() => {
-        if (get().phaseAnnounce === 0) goToPhase('draw');
-      }, redrawAt + OPENING_HAND_SIZE * MULTI_DRAW_STAGGER_MS + 700);
+      setTimeout(() => startCoinFlip(), redrawAt + OPENING_HAND_SIZE * MULTI_DRAW_STAGGER_MS + 700);
     },
 
     advancePhase: () => {
@@ -2756,7 +2831,8 @@ export function createGameStore(
 
     reset: () => {
       fxq.clear();
-      set(() => ({ ...get(), ...createInitialState(), handTargets: [], fieldHolds: [], deckHolds: [], opponentReveal: null }));
+      openingEpoch++;
+      set(() => ({ ...get(), ...createInitialState(Math.random, undefined, undefined, false), handTargets: [], fieldHolds: [], deckHolds: [], opponentReveal: null }));
     },
 
     closeOpponentReveal: () => {

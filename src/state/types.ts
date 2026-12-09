@@ -445,6 +445,11 @@ export interface GameState {
   /** True while the deck is mid-shuffle (cards split into two piles then
    * collapse). Purely visual; drives the spread pose in the animation layer. */
   deckSpread: boolean;
+  /** The CPU Deck's mirror of `deckSpread` (opening shuffle). */
+  opponentDeckSpread?: boolean;
+  /** Opening coin flip for who takes the first turn: shown spinning, then
+   *  `landed` on the winner's face until the first turn starts. */
+  coinFlip?: { winner: 'player' | 'opponent'; landed: boolean } | null;
   dragging: DragState | null;
   /** Hand card currently under the pointer (raised for selection), or null. */
   hoveredCardId: CardId | null;

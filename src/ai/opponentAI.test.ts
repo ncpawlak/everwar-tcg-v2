@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { planAttacks, planTribute, shouldMulligan } from './opponentAI';
-import { createGameStore, OPP_EFFECT_STEP_MS, OPP_MAIN_DURATION_MS, OPP_PHASE_STEP_MS, OPP_PLAY_GAP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, SHUFFLE_SPREAD_MS } from '../state/gameStore';
+import { createGameStore, OPP_EFFECT_STEP_MS, OPP_MAIN_DURATION_MS, OPP_PHASE_STEP_MS, OPP_PLAY_GAP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, SHUFFLE_SPREAD_MS, OPENING_SHUFFLES, OPENING_SHUFFLE_GAP_MS, COIN_FLIP_SPIN_MS, COIN_FLIP_RESULT_MS } from '../state/gameStore';
 import { createInitialState, OPENING_HAND_SIZE } from '../state/cardData';
 import { requiresTribute } from '../board/slotRules';
 import type { Card, GameState } from '../state/types';
@@ -123,21 +123,87 @@ describe('mulligan + difficulty flow', () => {
     expect(store.getState().hand).toEqual([]);
     expect(store.getState().deck.length).toBe(total);
     vi.advanceTimersByTime(SHUFFLE_SPREAD_MS + 250 + OPENING_HAND_SIZE * MULTI_DRAW_STAGGER_MS + 750);
+    expect(store.getState().coinFlip).not.toBeNull();
+    vi.advanceTimersByTime(COIN_FLIP_SPIN_MS + COIN_FLIP_RESULT_MS);
     const s = store.getState();
     expect(s.mulligan).toBe('done');
-    expect(s.phase).toBe('draw');
+    expect(s.coinFlip).toBeNull();
+    expect(s.phaseAnnounce).toBeGreaterThan(0);
     expect(s.hand.length).toBeGreaterThanOrEqual(OPENING_HAND_SIZE);
     // A second mulligan is refused.
     store.getState().offerMulligan();
     expect(store.getState().mulligan).toBe('done');
   });
 
-  it('Keep goes straight to turn 1 Draw', () => {
+  it('Keep flips the coin; winning it starts the player on turn 1 Draw', () => {
     vi.useFakeTimers();
+    const rand = vi.spyOn(Math, 'random').mockReturnValue(0.1);
     const store = createGameStore({ ...createInitialState(), difficulty: 'normal' });
     store.getState().offerMulligan();
     store.getState().resolveMulligan(false);
-    expect(store.getState().phase).toBe('draw');
+    expect(store.getState().coinFlip).toEqual({ winner: 'player', landed: false });
+    expect(store.getState().phaseAnnounce).toBe(0);
+    vi.advanceTimersByTime(COIN_FLIP_SPIN_MS);
+    expect(store.getState().coinFlip).toEqual({ winner: 'player', landed: true });
+    vi.advanceTimersByTime(COIN_FLIP_RESULT_MS);
+    const s = store.getState();
+    expect(s.coinFlip).toBeNull();
+    expect(s).toMatchObject({ phase: 'draw', activePlayer: 'player', turn: 1 });
+    rand.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it('when the CPU wins the flip it takes turn 1, with no Battle, then hands turn 2 over', () => {
+    vi.useFakeTimers();
+    const rand = vi.spyOn(Math, 'random').mockReturnValue(0.9);
+    const store = createGameStore({ ...createInitialState(), difficulty: 'easy' });
+    store.getState().offerMulligan();
+    store.getState().resolveMulligan(false);
+    rand.mockRestore();
+    vi.advanceTimersByTime(COIN_FLIP_SPIN_MS + COIN_FLIP_RESULT_MS);
+    expect(store.getState()).toMatchObject({ activePlayer: 'opponent', turn: 1 });
+    const phases = new Set<string>();
+    const unsub = store.subscribe((s) => {
+      if (s.activePlayer === 'opponent') phases.add(s.phase);
+    });
+    for (let t = 0; t < 60_000 && store.getState().activePlayer === 'opponent'; t += 100) vi.advanceTimersByTime(100);
+    unsub();
+    expect(phases.has('battle')).toBe(false);
+    expect(store.getState()).toMatchObject({ activePlayer: 'player', turn: 2 });
+    expect(store.getState().points).toEqual({ player: 0, opponent: 0 });
+    vi.useRealTimers();
+  });
+
+  it('nothing is dealt until deck and difficulty are picked; then both Decks shuffle, both draw 5, then the mulligan', () => {
+    vi.useFakeTimers();
+    const store = createGameStore(createInitialState());
+    store.getState().chooseDeck('echo-overwatch');
+    expect(store.getState().hand).toEqual([]);
+    expect(store.getState().opponentHand).toEqual([]);
+    vi.advanceTimersByTime(5000);
+    expect(store.getState().hand).toEqual([]);
+    store.getState().chooseDifficulty('normal');
+    let riffles = 0;
+    const unsub = store.subscribe((s, prev) => {
+      if (s.deckSpread && !prev.deckSpread) {
+        expect(s.opponentDeckSpread).toBe(true);
+        expect(s.hand).toEqual([]);
+        riffles++;
+      }
+    });
+    vi.advanceTimersByTime(OPENING_SHUFFLES * (SHUFFLE_SPREAD_MS + OPENING_SHUFFLE_GAP_MS));
+    expect(riffles).toBe(OPENING_SHUFFLES);
+    expect(store.getState().hand).toEqual([]);
+    vi.advanceTimersByTime(OPENING_SHUFFLE_GAP_MS + OPENING_HAND_SIZE * 400 + 500);
+    unsub();
+    const s = store.getState();
+    expect(s.hand).toHaveLength(OPENING_HAND_SIZE);
+    expect(s.opponentHand).toHaveLength(OPENING_HAND_SIZE);
+    expect(s.deck.length + s.hand.length).toBe(40);
+    expect(s.opponentDeck.length + s.opponentHand.length).toBe(40);
+    expect(s.mulligan).toBe('offer');
+    expect(s.phaseAnnounce).toBe(0);
+    vi.useRealTimers();
   });
 });
 
