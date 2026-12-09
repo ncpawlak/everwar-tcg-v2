@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS } from './gameStore';
+import { createGameStore, SUMMON_SHOWCASE_MS, DICE_ROLL_MS, DICE_HOLD_MS, OUTCOME_POPUP_MS, GRAVEYARD_TRAVEL_MS, RESOLUTION_ROLL_DELAY_MS, SHUFFLE_SPREAD_MS, END_PHASE_DWELL_MS, DRAW_PHASE_DWELL_MS, OPP_PHASE_STEP_MS, OPP_PLAY_SHOWCASE_MS, OPP_PLAY_STEP_MS, OPP_MAIN_DURATION_MS, ON_SENT_PROMPT_MS, HAND_TARGET_FLASH_MS, HAND_TARGET_TRAVEL_MS } from './gameStore';
 import { MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
 import { COALITION_DECK, createInitialState, DECK_SIZE } from './cardData';
 import type { GameState, Card, OppSlotId } from './types';
@@ -1205,6 +1205,31 @@ describe('P4 turn / phase mechanics', () => {
     }
   });
 
+  it('says so when an Armor Bar breaks and the hit deals no damage', () => {
+    vi.useFakeTimers();
+    const rnd = vi.spyOn(Math, 'random').mockReturnValue(0.2); // roll 5 -> normal hit
+    try {
+      const base = createInitialState();
+      const store = createGameStore({
+        ...base,
+        phase: 'battle',
+        board: { ...base.board, A1: 'card-hero-6' },
+        attackTargets: { A1: 'O1' },
+        cardsById: { ...base.cardsById, 'card-hero-6': { ...base.cardsById['card-hero-6'], dmg: 70, acc: 70 } },
+        ...withOpponent(base, 'O1', { hp: 300, armor: 0, armorBars: 1 }),
+      });
+      store.getState().advancePhase();
+      vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS + DICE_ROLL_MS + DICE_HOLD_MS);
+      const s = store.getState();
+      expect(s.currentArmorBars[s.opponentBoard.O1!]).toBe(0);
+      expect(s.currentHp[s.opponentBoard.O1!] ?? 300).toBe(300);
+      expect(s.notice?.text).toMatch(/Armor Bar broken — no damage$/);
+    } finally {
+      rnd.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     // [label, roll, opponent bars, expected HP, expected bars]
     ['a miss chips Miss DMG through flat armor', 15, 0, 300 - (30 - 20), 0],
@@ -2225,6 +2250,13 @@ describe('P8 On-Set triggers (v3 wording)', () => {
       expect(s.opponentReplen).toHaveLength(1);
       expect(['o-1', 'o-2', 'o-3']).toContain(s.opponentReplen[0]);
       expect(s.abilityShowcase).toMatchObject({ cardId: 'card-hero-16', abilityName: 'Supply Disruption' });
+      expect(s.notice?.text).toMatch(/^Supply Disruption — .* sent to Replen$/);
+      // The taken CPU Hand card flashes in its fan spot, then glides to Replen.
+      expect(s.handTargets).toEqual([expect.objectContaining({ cardId: s.opponentReplen[0], side: 'opponent', to: 'replen', phase: 'flash', fromCount: 3 })]);
+      vi.advanceTimersByTime(HAND_TARGET_FLASH_MS);
+      expect(store.getState().handTargets?.[0]?.phase).toBe('travel');
+      vi.advanceTimersByTime(HAND_TARGET_TRAVEL_MS);
+      expect(store.getState().handTargets).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

@@ -1,5 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import type { Card, CardId, CardType, DeckId, DiceState, Difficulty, GameState, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollResult, SlotId, SpellMemo, Vec3 } from './types';
+import type { Card, CardId, CardType, DeckId, DiceState, Difficulty, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { ABILITY_REGISTRY, runEffect } from './abilities';
 import { createDeckState, createInitialState, OPENING_HAND_SIZE, otherDeck, PLAYABLE_DECKS } from './cardData';
 import { equipValue, pickFreeHero, planAttacks, planEquip, planTribute, shouldMulligan, type TributePlan } from '../ai/opponentAI';
@@ -159,6 +159,13 @@ export const END_PHASE_DWELL_MS = 1400;
 /** First side to this many points wins the match. */
 let noticeSeq = 0;
 /** A fresh toast payload (unique key so repeats re-show). */
+/** Notice for an attack an Armor Bar absorbed (0 HP damage), or null. */
+function armorBarNote(name: string | undefined, bars: number, hit: { hpDamage: number; barsBroken: number }, locked: boolean, outcome: RollOutcome): string | null {
+  if (outcome === 'fumble' || bars <= 0 || hit.hpDamage > 0) return null;
+  if (hit.barsBroken > 0 && !locked) return `${name}: Armor Bar broken — no damage`;
+  return `${name}: Armor Bar absorbed the attack`;
+}
+
 export function makeNotice(text: string) {
   return { key: ++noticeSeq, text };
 }
@@ -724,7 +731,9 @@ export function createGameStore(
           const skipBars = pierce || ignoresArmorBars(combat, result.outcome);
           const hitBars = skipBars ? 0 : bars;
           const hit = applyArmorToHit({ bars: hitBars, armor }, result.outcome, result.damage, baseDmg);
-          if (!skipBars && s.armorLockTurn[oppId] !== s.turn) currentArmorBars[oppId] = hit.bars;
+          const locked = s.armorLockTurn[oppId] === s.turn;
+          if (!skipBars && !locked) currentArmorBars[oppId] = hit.bars;
+          const barNote = armorBarNote(defCard?.name, hitBars, hit, locked, result.outcome);
           let hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'opponent', targetSlot, src));
           // Deployable Cover soaks up to 40 of the incoming damage.
           hpDamage -= coverReduction(s, acc, 'opponent', oppId, hpDamage);
@@ -739,6 +748,7 @@ export function createGameStore(
             }
           }
           onHit(hpDamage, killed);
+          if (barNote && !extra.notice) extra.notice = makeNotice(barNote);
           return { ...extra, currentHp, currentArmorBars, damagePopups, destroying: [...destroying] };
         });
       };
@@ -1257,6 +1267,7 @@ export function createGameStore(
               const destroyingSet = new Set<SlotId>();
               const counters = { ...s.counters };
               const acc = newHitRiderAcc(s);
+              const barNotes: string[] = [];
               let board = s.board;
               let graveyard = s.graveyard;
               // Resolve each opponent attacker's hit IN ORDER so Armor Bars deplete
@@ -1314,7 +1325,10 @@ export function createGameStore(
                   baseDmg,
                 );
                 // Shell Up: bars still absorb the hit but aren't reduced.
-                if (!skipBars && s.armorLockTurn[pid] !== s.turn) currentArmorBars[pid] = hit.bars;
+                const locked = s.armorLockTurn[pid] === s.turn;
+                if (!skipBars && !locked) currentArmorBars[pid] = hit.bars;
+                const barNote = armorBarNote(s.cardsById[pid]?.name, skipBars ? 0 : bars, hit, locked, result.outcome);
+                if (barNote) barNotes.push(barNote);
                 let hpDamage = Math.max(0, hit.hpDamage - unarmedReduction(s, 'player', target, src));
                 hpDamage -= coverReduction(s, acc, 'player', pid, hpDamage);
                 let killed = false;
@@ -1338,7 +1352,11 @@ export function createGameStore(
                 board,
                 graveyard,
                 ...riders,
-                ...(acc.notices.length ? { notice: makeNotice(acc.notices[acc.notices.length - 1]) } : {}),
+                ...(acc.notices.length
+                  ? { notice: makeNotice(acc.notices[acc.notices.length - 1]) }
+                  : barNotes.length
+                    ? { notice: makeNotice(barNotes.join(' · ')) }
+                    : {}),
                 counters,
                 oppOutcomePopups: popups,
                 oppDamagePopups,
@@ -1921,7 +1939,7 @@ export function createGameStore(
     const applyPlayerOnSet = (r: OnSetResult, cardId: CardId, abilityName: string) => {
       if (r.notice) set({ notice: makeNotice(r.notice) });
       if (!r.applied) return false;
-      set(r.patch);
+      set({ ...r.patch, ...(r.log ? { notice: makeNotice(`${abilityName} — ${r.log}`) } : {}) });
       if (r.draw) drawStaggered(r.draw);
       showOnSet(cardId, abilityName);
       return true;
@@ -2694,7 +2712,51 @@ export function createGameStore(
   trackWingman(store);
   trackUnnervingSurvival(store);
   trackUnconfirmedKill(store);
+  trackHandTargets(store);
   return store;
+}
+
+/** How long an enemy-targeted Hand card flashes in place, then how long its
+ *  glide to the pile is given before the visual entry is dropped. */
+export const HAND_TARGET_FLASH_MS = 1600;
+export const HAND_TARGET_TRAVEL_MS = 900;
+
+/**
+ * Flag Hand cards an enemy effect sends to Replen / the GY (e.g. Supply
+ * Disruption): CPU Hand cards that leave on the player's turn, and player Hand
+ * cards that leave on the CPU's turn. The renderers hold each one in its old
+ * fan spot with a pulsing ring, then let it glide to its pile.
+ */
+function trackHandTargets(store: StoreApi<GameStore>) {
+  const later = (ms: number, fn: () => void) => setTimeout(fn, ms);
+  store.subscribe((s, prev) => {
+    const sides = [
+      { side: 'opponent' as const, turn: 'player', hand: [s.opponentHand, prev.opponentHand], replen: s.opponentReplen, gy: s.opponentGraveyard },
+      { side: 'player' as const, turn: 'opponent', hand: [s.hand, prev.hand], replen: s.replen, gy: s.graveyard },
+    ];
+    const added: HandTarget[] = [];
+    for (const { side, turn, hand: [now, before], replen, gy } of sides) {
+      if (now === before || s.activePlayer !== turn || prev.activePlayer !== turn) continue;
+      before.forEach((id, fromIndex) => {
+        if (now.includes(id)) return;
+        const to = replen.includes(id) ? 'replen' : gy.includes(id) ? 'graveyard' : null;
+        if (!to) return;
+        const toIndex = (to === 'replen' ? replen : gy).indexOf(id);
+        added.push({ cardId: id, side, to, fromIndex, fromCount: before.length, toIndex, phase: 'flash' });
+      });
+    }
+    if (!added.length) return;
+    const ids = new Set(added.map((t) => t.cardId));
+    store.setState((st) => ({ handTargets: [...(st.handTargets ?? []).filter((t) => !ids.has(t.cardId)), ...added] }));
+    later(HAND_TARGET_FLASH_MS, () =>
+      store.setState((st) => ({
+        handTargets: (st.handTargets ?? []).map((t) => (ids.has(t.cardId) && t.phase === 'flash' ? { ...t, phase: 'travel' } : t)),
+      })),
+    );
+    later(HAND_TARGET_FLASH_MS + HAND_TARGET_TRAVEL_MS, () =>
+      store.setState((st) => ({ handTargets: (st.handTargets ?? []).filter((t) => !ids.has(t.cardId)) })),
+    );
+  });
 }
 
 /** Disruptive Precision: can the aiming player Hero in `src` strike the Weapon
@@ -2902,7 +2964,7 @@ export function unnervingSet(store: StoreApi<GameStore>, side: 'player' | 'oppon
       board: { ...st.board, [slot]: id },
       summon: { cardId: id, slotId: slot as SlotId },
       usedActivatedAbilities,
-      notice: makeNotice(`${label} — ${name} returns to the field`),
+      notice: makeNotice(`${label} — ${name} is Normal Set from the GY (no tribute needed)`),
     });
     setTimeout(() => {
       if (store.getState().summon?.cardId === id) store.setState({ summon: null });
@@ -2914,7 +2976,7 @@ export function unnervingSet(store: StoreApi<GameStore>, side: 'player' | 'oppon
     opponentBoard: { ...st.opponentBoard, [slot]: id },
     oppSummon: { cardId: id, slotId: slot as OppSlotId },
     usedActivatedAbilities,
-    notice: makeNotice(`${label} — ${name} returns to the field`),
+    notice: makeNotice(`${label} — ${name} is Normal Set from the GY (no tribute needed)`),
   });
   setTimeout(() => {
     if (store.getState().oppSummon?.cardId === id) store.setState({ oppSummon: null });

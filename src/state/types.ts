@@ -208,6 +208,19 @@ export interface SummonState {
  * the field with an amber ripple to signal the ability fired, then springs back
  * to its slot. Purely visual; cleared after a short window.
  */
+export interface HandTarget {
+  cardId: CardId;
+  /** Whose Hand the card left. */
+  side: 'player' | 'opponent';
+  to: 'replen' | 'graveyard';
+  /** Fan slot it occupied and the Hand size then, to hold its old pose. */
+  fromIndex: number;
+  fromCount: number;
+  /** Index it lands at in the destination pile. */
+  toIndex: number;
+  phase: 'flash' | 'travel';
+}
+
 export interface AbilityShowcase {
   cardId: CardId;
   abilityName: string;
@@ -414,6 +427,9 @@ export interface GameState {
   /** An activated ability currently playing its showcase (the owning card pops to
    * center with the amber ripple), or null. Purely visual and transient. */
   abilityShowcase: AbilityShowcase | null;
+  /** Hand cards an enemy effect just sent to a pile. Each flashes in its old
+   *  Hand spot (`flash`), then glides to its pile (`travel`). Purely visual. */
+  handTargets?: HandTarget[];
   /** An activated ability mid-resolution awaiting cost/target selection, or null. */
   abilityTargeting: AbilityTargeting | null;
   /** A just-sent Hero's on-sent pile ability awaiting the player's yes/no

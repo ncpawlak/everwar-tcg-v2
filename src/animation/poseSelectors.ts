@@ -55,6 +55,27 @@ export function selectCardVisual(
     };
   }
 
+  // Hand card an enemy effect just took: hold it (raised a little) in its old
+  // fan spot while it flashes; once the flash ends it springs to its pile.
+  const taken = state.handTargets?.find((t) => t.cardId === cardId && t.side === 'player' && t.phase === 'flash');
+  if (taken) {
+    const pose = handCardPoses(taken.fromCount)[taken.fromIndex];
+    return {
+      pose: {
+        position: [
+          pose.position[0] + FAN_UP[0] * HOVER_LIFT * 0.5,
+          pose.position[1] + FAN_UP[1] * HOVER_LIFT * 0.5,
+          pose.position[2] + FAN_UP[2] * HOVER_LIFT * 0.5,
+        ],
+        rotation: pose.rotation,
+      },
+      faceUp: true,
+      zone: 'hand',
+      config: SPRING.hand,
+      scale: 1,
+    };
+  }
+
   // Board (occupies a slot)
   for (const slotId of SLOT_IDS) {
     if (state.board[slotId] === cardId) {
@@ -156,6 +177,9 @@ export function selectOpponentCardVisual(
       scale: SUMMON_SHOWCASE_SCALE,
     };
   }
+  // A CPU Hand card an effect just took is drawn by OpponentHand's flash/glide
+  // until it lands, so it doesn't pop straight into the GY here.
+  if (state.handTargets?.some((t) => t.cardId === cardId && t.side === 'opponent')) return null;
   for (const slot of OPP_SLOT_IDS) {
     if (state.opponentBoard[slot] === cardId) {
       return {

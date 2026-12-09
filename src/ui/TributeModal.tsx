@@ -143,6 +143,7 @@ export function TributeModal() {
                 selected={selected.includes(m.slotId)}
                 onClick={() => toggle(m.slotId)}
                 title={`${mc.name} — Level ${m.level}`}
+                location="field"
               >
                 <span style={LEVEL_TAG_STYLE}>LV {m.level}</span>
               </CardFaceTile>

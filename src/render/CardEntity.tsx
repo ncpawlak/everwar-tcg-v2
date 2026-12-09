@@ -61,6 +61,7 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
         showcasing: state.abilityShowcase?.cardId === cardId,
         armorBars: state.currentArmorBars[cardId],
         faceHidden: !visual.faceUp || buriedInPile(state.graveyard, cardId) || buriedInPile(state.replen, cardId),
+        targeted: !!state.handTargets?.some((t) => t.cardId === cardId && t.side === 'player' && t.phase === 'flash'),
         ...handFlags(state, cardId),
       };
     }),
@@ -83,6 +84,7 @@ export function CardEntity({ cardId }: { cardId: CardId }) {
           faceHidden={v.faceHidden}
           playable={v.playable}
           dimmed={v.dimmed}
+          targeted={v.targeted}
         />
       </HandTilt>
     </MotionCard>

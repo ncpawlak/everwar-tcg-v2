@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { MotionCard } from '../animation/MotionCard';
 import { SPRING, OPENING_DEAL_STAGGER_MS, MULTI_DRAW_STAGGER_MS } from '../animation/motionConfig';
-import { opponentDeckPose, opponentHandPoses } from '../board/layout';
+import { opponentDeckPose, opponentGraveyardCardPose, opponentHandPoses, opponentReplenCardPose } from '../board/layout';
+import { BOARD_CARD_SCALE } from '../board/boardConfig';
+import { CardView, TargetedGlow } from '../cards/CardView';
 import { useGameStore } from '../state/useGameStore';
-import type { Pose } from '../state/types';
+import type { HandTarget, Pose } from '../state/types';
 import { CardBackMesh } from './CardBack';
 
 /**
@@ -45,6 +47,7 @@ function OppHandBack({ pose, deckTop, delay }: { pose: Pose; deckTop: Pose; dela
 
 export function OpponentHand() {
   const opponentHand = useGameStore((s) => s.opponentHand);
+  const taken = useGameStore((s) => s.handTargets);
   const deckCount = useGameStore((s) => s.opponentDeck.length);
   const handPoses = opponentHandPoses(opponentHand.length);
   // Draw fly-in starts from the current top of the (shrinking) opponent deck.
@@ -74,6 +77,40 @@ export function OpponentHand() {
           delay={known.get(id) ?? 0}
         />
       ))}
+      {(taken ?? [])
+        .filter((t) => t.side === 'opponent')
+        .map((t) => (
+          <TakenCard key={`taken-${t.cardId}`} target={t} />
+        ))}
     </>
+  );
+}
+
+/**
+ * A CPU Hand card an enemy effect just took (e.g. Supply Disruption): it stays
+ * face-down in its old fan spot pulsing red, then flips face-up (the pick is
+ * public) and glides to the CPU's Replen / GY.
+ */
+function TakenCard({ target }: { target: HandTarget }) {
+  const card = useGameStore((s) => s.opponentCards[target.cardId]);
+  const fanPose = opponentHandPoses(target.fromCount)[target.fromIndex];
+  const flashing = target.phase === 'flash';
+  const pilePose = target.to === 'replen' ? opponentReplenCardPose(target.toIndex) : opponentGraveyardCardPose(target.toIndex);
+  return (
+    <MotionCard
+      pose={flashing ? fanPose : pilePose}
+      from={fanPose}
+      config={flashing ? SPRING.snap : SPRING.draw}
+      scale={flashing ? 1.08 : BOARD_CARD_SCALE}
+    >
+      {flashing || !card ? (
+        <>
+          <TargetedGlow />
+          <CardBackMesh />
+        </>
+      ) : (
+        <CardView card={card} pickable={false} />
+      )}
+    </MotionCard>
   );
 }
