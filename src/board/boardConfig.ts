@@ -17,10 +17,11 @@ export const BOARD_Y = 0;
 /** Fixed camera framing (single source of truth for App + layout math).
  * Kept centered on x=0 so the hand fan basis stays symmetric. A steeper,
  * more overhead angle (Master-Duel-style) so the billboarded stat tags read
- * as flat labels near the mat instead of skewed standing cards. */
-export const CAMERA_POSITION: Vec3 = [0, 9.9, 6.3];
-export const CAMERA_TARGET: Vec3 = [0, 0, -0.55];
-export const CAMERA_FOV = 46;
+ * as flat labels near the mat instead of skewed standing cards. Raised and
+ * aimed further back so the wider field gap (dice tray) still fits. */
+export const CAMERA_POSITION: Vec3 = [0, 10.6, 6.3];
+export const CAMERA_TARGET: Vec3 = [0, 0, -0.8];
+export const CAMERA_FOV = 47;
 
 /** Card footprint (world units) at hand scale. Thin beveled card (~59:86). */
 export const CARD_WIDTH = 0.62;
@@ -122,8 +123,9 @@ export function slotTypeLabel(slotId: SlotId): CardType {
  * ------------------------------------------------------------------ */
 
 /** Mirror center on z. Picked so the opponent A/C row lands well across from the
- * player's A/C row (-0.3) with a clear no-man's-land gap between the two fields. */
-const MIRROR_CZ = -1.25;
+ * player's A/C row (-0.3) with a gap wide enough for the dice tray (diceTray.ts)
+ * to sit between the two fields. */
+export const MIRROR_CZ = -1.65;
 
 /** Point-reflect a board position to the opponent side (x about 0, z about
  * MIRROR_CZ). Height (y) is preserved. */

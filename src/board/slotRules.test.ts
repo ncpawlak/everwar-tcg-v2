@@ -5,7 +5,7 @@ import {
   canDropCard,
   canAffordTribute,
   emptySlots,
-  hasSubsetSum,
+  meetsTributeLevel,
   isSlotEmpty,
   requiresTribute,
   tributeSetKind,
@@ -127,12 +127,15 @@ describe('P2-S03 slot rules', () => {
 describe('tribute-summon rules (level-3 A cards)', () => {
   const cardsById = createInitialState().cardsById; // card-hero-1=Lv1, card-hero-17=Lv2, card-hero-40=Lv3
 
-  it('hasSubsetSum finds exact-sum subsets only', () => {
-    expect(hasSubsetSum([1, 2], 3)).toBe(true);
-    expect(hasSubsetSum([1, 1, 1], 3)).toBe(true);
-    expect(hasSubsetSum([2, 2], 3)).toBe(false);
-    expect(hasSubsetSum([2], 3)).toBe(false);
-    expect(hasSubsetSum([], 3)).toBe(false);
+  it('meetsTributeLevel accepts at-least sums with no spare material', () => {
+    expect(meetsTributeLevel([1, 2], 3)).toBe(true);
+    expect(meetsTributeLevel([1, 1, 1], 3)).toBe(true);
+    expect(meetsTributeLevel([2, 2], 3)).toBe(true); // 4 ≥ 3, both needed
+    expect(meetsTributeLevel([2, 2], 4)).toBe(true);
+    expect(meetsTributeLevel([2, 2, 2], 3)).toBe(false); // a spare Lv2
+    expect(meetsTributeLevel([3, 1], 3)).toBe(false); // the Lv1 is spare
+    expect(meetsTributeLevel([2], 3)).toBe(false);
+    expect(meetsTributeLevel([], 3)).toBe(false);
   });
 
   it('requiresTribute is true only for level-3+ A cards', () => {
@@ -145,7 +148,7 @@ describe('tribute-summon rules (level-3 A cards)', () => {
     const a4 = cardsById['card-hero-40']; // needs 3
     expect(canAffordTribute(withCards({ A1: 'card-hero-1', A2: 'card-hero-17' }), cardsById, a4)).toBe(true); // 1+2
     expect(canAffordTribute(withCards({ A1: 'card-hero-17' }), cardsById, a4)).toBe(false); // 2
-    expect(canAffordTribute(withCards({ A1: 'card-hero-17', A2: 'card-hero-21' }), cardsById, a4)).toBe(false); // 2+2
+    expect(canAffordTribute(withCards({ A1: 'card-hero-17', A2: 'card-hero-21' }), cardsById, a4)).toBe(true); // 2+2 ≥ 3
     expect(canAffordTribute(createEmptyBoard(), cardsById, a4)).toBe(false);
   });
 
