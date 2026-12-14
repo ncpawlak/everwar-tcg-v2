@@ -47,7 +47,7 @@
 - Parse-coverage ratchet lowered to 20 unimplemented lines.
 - **Dice tray** (`src/render/DiceTray.tsx`, `src/board/diceTray.ts`): a wooden, felt-floored tray now sits between the two fields.
   - Attack d20s are real numbered 3D dice rolled with rigid-body physics (Rapier, @dimforge/rapier3d-compat, loaded lazily in its own chunk; src/board/physicsDice.ts, src/render/d20Mesh.ts). They are thrown in from the attacker's side (your crimson dice from the right, the CPU's navy dice from the left), tumble and collide until they stop in the attacker's column, and the face that lands on top shows the rolled value. They cast shadows, plus a contact shadow on Performance graphics.
-  - The first attack waits until every die has settled (the volley's simulated settle time, about 1.1–1.6 s), and the landed top face's number glows gold.
+  - The first attack waits until every die has settled (the volley's simulated settle time, about 1.1–1.6 s), and once a die lands its rolled number pops up as large text above it (the top face's number also glows gold).
   - The opening coin flip happens in the tray: the coin rests, tosses up through several flips and lands gold (you) or red (CPU) side up, then disappears.
   - CPU dice throws follow the CPU 1×/2×/3× speed. Reduced Motion skips the throw and toss and shows only the landed die or coin.
 

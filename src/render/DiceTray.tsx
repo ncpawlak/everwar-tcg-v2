@@ -1,5 +1,5 @@
 import { useFrame } from '@react-three/fiber';
-import { Edges } from '@react-three/drei';
+import { Billboard, Edges, Text } from '@react-three/drei';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { AdditiveBlending, BufferGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
 import { useGameStore } from '../state/useGameStore';
@@ -109,6 +109,11 @@ function placeShadow(m: Mesh | null, x: number, z: number, height: number, baseO
 const DIE_COLORS: Record<TraySide, string> = { player: '#7a2230', opponent: '#22405a' };
 /** How long (ms) the landed top face's number takes to glow up. */
 const GLOW_FADE_MS = 260;
+/** Pop-in time (ms) of the rolled number above a landed die, and its height above the die. */
+const LABEL_POP_MS = 320;
+const LABEL_LIFT = DICE_TRAY.dieRadius + 0.38;
+/** Ease-out with a little overshoot, for the number pop. */
+const popEase = (t: number) => 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2);
 
 interface PlayedDie {
   slot: string;
@@ -116,6 +121,8 @@ interface PlayedDie {
   geometry: BufferGeometry;
   /** The resting top face alone, for the landed number glow. */
   glow: BufferGeometry;
+  /** The rolled value, popped up as text above the landed die. */
+  value: number;
 }
 
 interface Volley {
@@ -142,7 +149,7 @@ function buildVolley(R: Rapier, side: TraySide, values: Record<string, number>):
   const dice = slots.map((slot, i) => {
     const top = restingTop(tracks[i]);
     const geometry = d20Geometry(DICE_TRAY.dieRadius, labelsForTop(top, values[slot]));
-    return { slot, track: tracks[i], geometry, glow: d20FaceGeometry(geometry, top) };
+    return { slot, track: tracks[i], geometry, glow: d20FaceGeometry(geometry, top), value: values[slot] };
   });
   const frames = Math.max(1, ...tracks.map((t) => t.count));
   return { dice, durationMs: (frames / SIM_HZ) * 1000 };
@@ -232,6 +239,7 @@ function PhysicsDie({ side, die, t0 }: { side: TraySide; die: PlayedDie; t0: num
   const meshRef = useRef<Mesh>(null);
   const shadowRef = useRef<Mesh>(null);
   const glowRef = useRef<Mesh>(null);
+  const labelRef = useRef<Group>(null);
   const landedAt = useRef<number | null>(null);
   const reduced = useFxSettings((s) => s.reducedMotion);
   const active = useGameStore((s) => s.activeAttacker === die.slot);
@@ -249,18 +257,29 @@ function PhysicsDie({ side, die, t0 }: { side: TraySide; die: PlayedDie; t0: num
     m.position.set(frames[o], frames[o + 1], frames[o + 2]);
     m.quaternion.set(frames[o + 3], frames[o + 4], frames[o + 5], frames[o + 6]);
     placeShadow(shadowRef.current, frames[o], frames[o + 2], frames[o + 1] - DIE_REST_Y);
-    // Once the die is at rest, its top number glows up (instantly under Reduced Motion).
+    // Once the die is at rest its number pops up above it and its top face glows
+    // (both instantly under Reduced Motion).
     const g = glowRef.current;
-    if (!g) return;
+    const label = labelRef.current;
     if (i < count - 1) {
       landedAt.current = null;
-      g.visible = false;
+      if (g) g.visible = false;
+      if (label) label.visible = false;
       return;
     }
     landedAt.current ??= now;
-    const k = reduced ? 1 : Math.min(1, (now - landedAt.current) / (GLOW_FADE_MS / pace));
-    g.visible = true;
-    (g.material as MeshBasicMaterial).opacity = k * (active ? 1 : 0.85);
+    const since = now - landedAt.current;
+    if (g) {
+      const k = reduced ? 1 : Math.min(1, since / (GLOW_FADE_MS / pace));
+      g.visible = true;
+      (g.material as MeshBasicMaterial).opacity = k * (active ? 1 : 0.85);
+    }
+    if (label) {
+      const p = reduced ? 1 : Math.min(1, since / (LABEL_POP_MS / pace));
+      label.visible = true;
+      label.position.set(frames[o], frames[o + 1] + LABEL_LIFT, frames[o + 2]);
+      label.scale.setScalar(Math.max(0.001, popEase(p)) * (active ? 1.15 : 1));
+    }
   });
 
   return (
@@ -289,10 +308,26 @@ function PhysicsDie({ side, die, t0 }: { side: TraySide; die: PlayedDie; t0: num
           </mesh>
         ) : null}
       </mesh>
+      <group ref={labelRef} visible={false}>
+        <Billboard>
+          <Text
+            fontSize={0.36}
+            color={active ? '#ffe9a8' : die.value === 20 || die.value === 1 ? '#f2c45a' : '#ffffff'}
+            anchorX="center"
+            anchorY="middle"
+            outlineWidth={0.035}
+            outlineColor="#05080b"
+            fontWeight="bold"
+          >
+            {String(die.value)}
+          </Text>
+        </Billboard>
+      </group>
       <BlobShadow size={DICE_TRAY.dieRadius * 2.4} shadowRef={shadowRef} />
     </>
   );
 }
+
 const COIN_RADIUS = 0.34;
 const COIN_THICKNESS = 0.04;
 const COIN_REST_Y = FELT_Y + COIN_THICKNESS / 2;
