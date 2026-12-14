@@ -30,9 +30,21 @@ const GRAVITY = -30;
 const LAUNCH_X = 4.4;
 const LAUNCH_H = 0.9;
 /** Height of the invisible glass walls that keep dice in the tray. */
-const GLASS_H = 1.2;
-/** Upward speed of the throw, so dice lob in rather than skim. */
-const LOB_VY = 3.5;
+const GLASS_H = 3;
+/** Fastest a die crosses the tray; longer throws lob higher instead of skimming. */
+const MAX_VX = 11;
+/** Least upward speed of the throw, so even short throws lob in. */
+const MIN_VY = 3.5;
+/** Rapier collision groups (membership << 16 | filter): dice touch the tray but
+ * not each other, so each die's landing depends only on its own throw. */
+const DIE_GROUPS = (0x0002 << 16) | 0x0001;
+/** A die counts as on target within this distance of its column. */
+export const AIM_TOLERANCE = 0.25;
+const AIM_PASSES = 8;
+/** Drag on a die once it reaches the felt, so its roll-out is short and predictable. */
+const LANDED_DAMPING = 3;
+/** Share of a die's horizontal speed kept when it first hits the felt. */
+const FELT_GRIP = 0.25;
 
 /** One recorded die: 7 floats per frame (x, y, z, qx, qy, qz, qw). */
 export interface DieTrack {
@@ -132,8 +144,10 @@ export function topFace(q: [number, number, number, number]): number {
 
 /**
  * Simulate one side's volley: every die is launched together from that side's
- * screen edge toward its attacker's column, bounces off the felt, the glass
- * walls and each other, and the run ends once all of them sleep.
+ * screen edge toward its attacker's column, bounces off the felt and the glass
+ * walls (dice pass through each other), and the run ends once all of them
+ * sleep. Each die is re-thrown with a corrected aim until it rests within
+ * {@link AIM_TOLERANCE} of its column, keeping its closest run.
  */
 export function simulateVolley(R: Rapier, side: TraySide, throws: VolleyThrow[], rand: () => number = Math.random): DieTrack[] {
   const { center, length, dieRadius } = DICE_TRAY;
@@ -144,16 +158,37 @@ export function simulateVolley(R: Rapier, side: TraySide, throws: VolleyThrow[],
   const minX = cx - length / 2 + dieRadius * 1.5;
   const maxX = cx + length / 2 - dieRadius * 1.5;
   const clampX = (x: number) => Math.min(maxX, Math.max(minX, x));
-  let aims = throws.map((t, i) => clampX(t.columnX + dir * (0.6 + r[i].aim)));
-  let tracks = runVolley(R, dir, aims, r);
-  // Rapier is deterministic: nudge each aim by its miss and re-throw.
-  for (let pass = 0; pass < 3; pass++) {
-    const miss = tracks.map((t, i) => throws[i].columnX - t.frames[(t.count - 1) * 7]);
-    if (miss.every((m) => Math.abs(m) < 0.35)) break;
-    aims = aims.map((a, i) => clampX(a + Math.max(-1.5, Math.min(1.5, miss[i] * 0.8))));
-    tracks = runVolley(R, dir, aims, r);
+  // First contact a little short of the column (on the thrower's side), so it rolls on into place.
+  let aims = throws.map((t, i) => clampX(t.columnX + dir * (0.25 + r[i].aim)));
+  const restX = (t: DieTrack) => t.frames[(t.count - 1) * 7];
+  const best = runVolley(R, dir, aims, r);
+  // Signed miss (rest − column); a die rests further +x the further +x it's aimed.
+  let err = best.map((t, i) => restX(t) - throws[i].columnX);
+  const lo: (number | null)[] = err.map((e, i) => (e < 0 ? aims[i] : null));
+  const hi: (number | null)[] = err.map((e, i) => (e > 0 ? aims[i] : null));
+  const bestErr = [...err];
+  // Rapier is deterministic and the dice don't interact, so each die's aim is
+  // searched on its own: step by the miss until it's bracketed, then bisect.
+  for (let pass = 0; pass < AIM_PASSES; pass++) {
+    if (bestErr.every((e) => Math.abs(e) < AIM_TOLERANCE)) break;
+    aims = aims.map((a, i) => {
+      if (Math.abs(bestErr[i]) < AIM_TOLERANCE) return a;
+      const l = lo[i];
+      const h = hi[i];
+      return l !== null && h !== null ? (l + h) / 2 : clampX(a - Math.max(-1.5, Math.min(1.5, err[i])));
+    });
+    const run = runVolley(R, dir, aims, r);
+    err = run.map((t, i) => restX(t) - throws[i].columnX);
+    run.forEach((t, i) => {
+      if (err[i] < 0) lo[i] = aims[i];
+      else hi[i] = aims[i];
+      if (Math.abs(err[i]) < Math.abs(bestErr[i])) {
+        best[i] = t;
+        bestErr[i] = err[i];
+      }
+    });
   }
-  return tracks;
+  return best;
 }
 
 interface ThrowRand {
@@ -170,31 +205,40 @@ function runVolley(R: Rapier, dir: number, aims: number[], r: ThrowRand[]): DieT
   const fixed = (hx: number, hy: number, hz: number, x: number, y: number, z: number, friction = 0.5) =>
     world.createCollider(R.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setFriction(friction).setRestitution(0.3));
   const wall = 0.1;
+  // Glass is thick so fast dice can't tunnel through it.
+  const glass = 0.5;
   // Felt floor; it runs a little past the entry end so a short throw still lands.
   fixed(length / 2 + 1.5, wall, depth / 2 + 1, cx + dir * 1.5, cy - wall, cz, 1.0);
-  for (const s of [-1, 1]) fixed(length / 2 + 2, GLASS_H, wall, cx, cy + GLASS_H, cz + s * (depth / 2 + wall));
+  for (const s of [-1, 1]) fixed(length / 2 + 2, GLASS_H, glass, cx, cy + GLASS_H, cz + s * (depth / 2 + glass), 0);
   // Far end is glass; the entry end is only rim-height so the dice fly in over it.
-  fixed(wall, GLASS_H, depth / 2 + 1, cx - dir * (length / 2 + wall), cy + GLASS_H, cz);
+  fixed(glass, GLASS_H, depth / 2 + 1, cx - dir * (length / 2 + glass), cy + GLASS_H, cz);
   fixed(wall, rimHeight / 2, depth / 2 + 1, cx + dir * (length / 2 + wall), cy + rimHeight / 2, cz);
 
   const hull = new Float32Array(FACES.flat().flatMap((p) => p.map((c) => c * dieRadius)));
   const bodies = aims.map((landX, i) => {
-    const z = cz + r[i].z * depth * 0.3;
+    // Start clear of the side glass (the tray is barely two dice deep).
+    const z = cz + r[i].z * (depth / 2 - dieRadius) * 0.6;
     const y = cy + LAUNCH_H + i * dieRadius * 0.5;
     const x = cx + dir * (LAUNCH_X + i * dieRadius * 0.6);
-    // Lob: up, then down onto landX.
-    const vy = LOB_VY;
-    const air = (vy + Math.sqrt(vy * vy + 2 * -GRAVITY * (y - cy - dieRadius))) / -GRAVITY;
+    // Lob onto landX: cap the horizontal speed and lob higher for longer throws.
+    const drop = y - cy - dieRadius;
+    const minAir = (MIN_VY + Math.sqrt(MIN_VY * MIN_VY + 2 * -GRAVITY * drop)) / -GRAVITY;
+    const air = Math.max(minAir, Math.abs(landX - x) / MAX_VX);
+    const vy = (0.5 * -GRAVITY * air * air - drop) / air;
     const body = world.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setTranslation(x, y, z)
         .setLinvel((landX - x) / air, vy, (cz - z) * 0.5)
         .setAngvel({ x: r[i].spin[0] * 25, y: r[i].spin[1] * 25, z: dir * (15 + r[i].spin[2] * 15) })
-        .setLinearDamping(0.4)
-        .setAngularDamping(1.0)
-        .setCanSleep(true),
+        .setLinearDamping(0)
+        .setAngularDamping(1.2)
+        .setCanSleep(true)
+        .setCcdEnabled(true),
     );
-    world.createCollider(R.ColliderDesc.convexHull(hull)!.setDensity(1.5).setFriction(0.7).setRestitution(0.3), body);
+    world.createCollider(
+      R.ColliderDesc.convexHull(hull)!.setDensity(1.5).setFriction(0.8).setRestitution(0.3).setCollisionGroups(DIE_GROUPS),
+      body,
+    );
     return body;
   });
 
@@ -206,12 +250,22 @@ function runVolley(R: Rapier, dir: number, aims: number[], r: ThrowRand[]): DieT
     return b.isSleeping() || (v.x * v.x + v.y * v.y + v.z * v.z < 1e-4 && w.x * w.x + w.y * w.y + w.z * w.z < 1e-3);
   };
   let n = 0;
+  const landed = bodies.map(() => false);
   while (n < max) {
     world.step();
     bodies.forEach((b, i) => {
       const p = b.translation();
       const q = b.rotation();
       buf[i].set([p.x, p.y, p.z, q.x, q.y, q.z, q.w], n * 7);
+      // Once it reaches the felt, the felt soaks up most of its speed and drags
+      // it, so it tumbles to a stop near where it landed.
+      if (!landed[i] && p.y < cy + dieRadius * 1.2) {
+        landed[i] = true;
+        const v = b.linvel();
+        b.setLinvel({ x: v.x * FELT_GRIP, y: v.y, z: v.z * FELT_GRIP }, true);
+        b.setLinearDamping(LANDED_DAMPING);
+        b.setAngularDamping(LANDED_DAMPING);
+      }
     });
     n++;
     if (n > SIM_HZ * 0.3 && bodies.every(still)) break;

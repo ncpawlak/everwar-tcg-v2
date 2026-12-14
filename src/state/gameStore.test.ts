@@ -295,6 +295,25 @@ describe('P2-S02/S08 game store actions', () => {
     expect(s.pendingSummon).toBeNull();
   });
 
+  it('Replen Sets a level-3 Hero with two level-2 materials (4 ≥ 3)', () => {
+    const base = createInitialState();
+    const store = createGameStore({
+      ...base,
+      hand: ['card-hero-40'],
+      deck: base.deck.filter((id) => !['card-hero-40', 'card-hero-17', 'card-hero-21'].includes(id)),
+      board: { ...base.board, A1: 'card-hero-17', A2: 'card-hero-21' },
+      phase: 'main',
+    });
+    store.getState().beginDrag('card-hero-40');
+    store.getState().dropCard('card-hero-40', 'A3');
+    store.getState().confirmTributeSummon(['A1', 'A2']); // levels 2 + 2 = 4 ≥ 3
+    store.getState().placePendingSummon('A3');
+
+    const s = store.getState();
+    expect(s.board.A3).toBe('card-hero-40');
+    expect(s.replen).toEqual(expect.arrayContaining(['card-hero-17', 'card-hero-21']));
+  });
+
   it('confirming with materials that do not sum to the level is a no-op', () => {
     const base = createInitialState();
     const store = createGameStore({

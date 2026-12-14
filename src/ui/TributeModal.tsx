@@ -10,8 +10,8 @@ import { CardFaceTile, CardThumb, EmptyNote, HeaderReadout, TacButton, TacticalP
  * `pendingTribute` is set (the player dropped a level-3+ Hero onto a legal
  * column). Lists the Heroes currently on the player's board as selectable tiles
  * — reusing the pile-search modal's look — with a running "sum / needed" level
- * counter. Confirm is enabled only when the selected materials' levels sum
- * EXACTLY to the pending Hero's level. Confirming sends the materials (and their
+ * counter. Confirm is enabled only when the selected materials' levels reach
+ * the pending Hero's level with no spare material. Confirming sends the materials (and their
  * linked C-cards) to the replen pile (Replen Set) or the graveyard (Commit Set,
  * for Commander Heroes) and sets the card. Up to 1 of the selected materials'
  * Equipment may be kept; it moves onto the new Hero once its slot is picked. Cancel / backdrop / Escape aborts and
@@ -163,7 +163,7 @@ export function TributeModal() {
       }
       subtitle={
         <>
-          Select Hero materials whose levels sum to exactly <b style={{ color: FRAME.ink }}>{need}</b>
+          Select Hero materials whose levels add up to at least <b style={{ color: FRAME.ink }}>{need}</b> (no spare Heroes)
           {altRules.length > 0 ? `, or exactly ${altRules.join(' / ')}` : ''}. They are sent to the{' '}
           {destination}.
         </>
@@ -182,7 +182,7 @@ export function TributeModal() {
         </>
       }
     >
-      <LevelMeter sum={sum} need={need} />
+      <LevelMeter sum={sum} need={need} ready={ready} />
 
       {materials.length === 0 ? (
         <EmptyNote>No Heroes on the board to use as materials.</EmptyNote>
@@ -211,16 +211,16 @@ export function TributeModal() {
 }
 
 /** Segmented level gauge: one cell per needed level, lit as materials are picked. */
-function LevelMeter({ sum, need }: { sum: number; need: number }) {
+function LevelMeter({ sum, need, ready }: { sum: number; need: number; ready: boolean }) {
   const cells = Math.max(need, sum);
-  const over = sum > need;
+  const over = sum > need && !ready;
   return (
     <div style={METER_WRAP_STYLE}>
       <span style={METER_LABEL_STYLE}>Level</span>
       <div style={{ display: 'flex', gap: 4, flex: 1 }}>
         {Array.from({ length: cells }, (_, i) => {
           const lit = i < sum;
-          const color = over ? '#e0533d' : sum === need ? FRAME.brassHi : TYPE_ACCENT.A;
+          const color = over ? '#e0533d' : ready ? FRAME.brassHi : TYPE_ACCENT.A;
           return (
             <span
               key={i}

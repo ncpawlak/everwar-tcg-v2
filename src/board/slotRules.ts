@@ -144,7 +144,8 @@ export function canDrop(
 /* ─────────────────────────── Tribute summon (levels) ─────────────────────────
  * A-cards carry a summon level. Levels 1–2 set freely into any open A slot. A
  * level ≥ TRIBUTE_LEVEL card must be tribute-summoned: the player sends board
- * A-cards whose levels sum to EXACTLY the card's level to the replen pile (and
+ * A-cards whose levels sum to AT LEAST the card's level, with no spare material
+ * (see {@link meetsTributeLevel}), to the replen pile (and
  * their linked C-cards along with them). The gold highlight/drop only opens for
  * such a card when a valid material subset exists on the board.
  */
@@ -173,14 +174,16 @@ const matchesSubType = (m: Card, subType?: string) =>
 
 /**
  * How `materials` would Set `card`, or null if they don't satisfy it. Default
- * rule: levels sum EXACTLY to the card's level (Commanders → Commit Set, else
- * Replen Set). A material permission (Troop Lead: "can be Replen Set with 1
- * Infantry Hero") also accepts exactly N Heroes of that subtype at any level.
+ * rule: levels reach the card's level with no spare material (Commanders →
+ * Commit Set, else Replen Set). A material permission (Troop Lead: "can be
+ * Replen Set with 1 Infantry Hero") also accepts exactly N Heroes of that
+ * subtype at any level.
  */
 export function tributeSetKind(card: Card, materials: Card[]): SetKind | null {
   if (materials.length === 0) return null;
-  const sum = materials.reduce((acc, m) => acc + (m.level ?? 1), 0);
-  if (sum === (card.level ?? 0)) return card.commander ? 'commit' : 'replen';
+  if (meetsTributeLevel(materials.map((m) => m.level ?? 1), card.level ?? 0)) {
+    return card.commander ? 'commit' : 'replen';
+  }
   for (const p of setPermissions(card)) {
     if (!p.materials || p.setKind === 'normal') continue;
     const { count, subType } = p.materials;
@@ -220,19 +223,16 @@ export function boardMaterials(
   return out;
 }
 
-/** Does some subset of `values` sum EXACTLY to `target`? Brute force — the pool
- * is at most four A-cards, so cost is negligible. */
-export function hasSubsetSum(values: number[], target: number): boolean {
-  const walk = (i: number, remaining: number): boolean => {
-    if (remaining === 0) return true;
-    if (i >= values.length || remaining < 0) return false;
-    return walk(i + 1, remaining - values[i]) || walk(i + 1, remaining);
-  };
-  return walk(0, target);
+/** Do material `levels` pay for a `target` level? They must sum to at least
+ * `target`, and every material must be needed: dropping any one would fall
+ * short (so 2+2 pays for 3, but 2+2+2 or 3+1 don't). */
+export function meetsTributeLevel(levels: number[], target: number): boolean {
+  const sum = levels.reduce((a, b) => a + b, 0);
+  return levels.length > 0 && sum >= target && levels.every((l) => sum - l < target);
 }
 
-/** Can a tribute-summon card be summoned right now — i.e. do the board A-cards
- * hold a subset whose levels sum exactly to the card's level? */
+/** Can a tribute-summon card be summoned right now — i.e. do the board A-cards'
+ * levels reach the card's level? (Any pool that does has a no-spare subset.) */
 export function canAffordTribute(
   board: GameState['board'],
   cardsById: Record<string, Card>,
@@ -241,7 +241,7 @@ export function canAffordTribute(
 ): boolean {
   const target = card.level ?? 0;
   const pool = boardMaterials(board, cardsById, info);
-  if (hasSubsetSum(pool.map((m) => m.level), target)) return true;
+  if (pool.length > 0 && pool.reduce((a, m) => a + m.level, 0) >= target) return true;
   return setPermissions(card).some((p) => {
     if (!p.materials || p.setKind === 'normal') return false;
     const { count, subType } = p.materials;

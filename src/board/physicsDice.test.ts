@@ -51,4 +51,18 @@ describe('physics volley', () => {
       }
     }
   });
+
+  it('rests every die near its attacker column, even with a full volley', async () => {
+    const R = await loadRapier();
+    for (let seed = 1; seed <= 6; seed++) {
+      let s = seed * 9973;
+      const rand = () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
+      for (const side of ['player', 'opponent'] as const) {
+        const throws = ['1', '2', '3', '4'].map((n) => ({ id: n, columnX: attackerColumnX(side, (side === 'player' ? `A${n}` : `O${n}`) as 'A1') }));
+        simulateVolley(R, side, throws, rand).forEach((t, i) => {
+          expect(Math.abs(t.frames[(t.count - 1) * 7] - throws[i].columnX)).toBeLessThan(0.35);
+        });
+      }
+    }
+  });
 });

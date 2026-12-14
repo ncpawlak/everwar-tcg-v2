@@ -70,7 +70,7 @@
   - Phase state machine Draw → Main → Battle → Resolution → End. A coin flip after the opening shuffle, deal and mulligan decides who goes first; turn 1 has no Battle for either side.
   - Pure rules modules (`diceRules`, `armorCombat`, `combatStats`, `slotRules`, `targetLegality`).
   - Shared side-agnostic card engines in `src/cards/`.
-  - Exact-level-sum tribute for Level 3+ Heroes and Commanders.
+  - Tribute for Level 3+ Heroes and Commanders: material levels must reach the Hero's level, with no spare material.
   - "Shuffle into deck" routes through the Replen pile.
   - Flashing UI means "you can act here"; solid means "this state is on".
 

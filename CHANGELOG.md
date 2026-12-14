@@ -46,8 +46,8 @@
   - Hero abilities: Holo-Target (turn-long ACC mark), Unconfirmed Kill (auto re-Set on first discard), Forward Intel (sequential deck-top reorder modal).
 - Parse-coverage ratchet lowered to 20 unimplemented lines.
 - **Dice tray** (`src/render/DiceTray.tsx`, `src/board/diceTray.ts`): a wooden, felt-floored tray now sits between the two fields.
-  - Attack d20s are real numbered 3D dice rolled with rigid-body physics (Rapier, @dimforge/rapier3d-compat, loaded lazily in its own chunk; src/board/physicsDice.ts, src/render/d20Mesh.ts). They are thrown in from the attacker's side (your crimson dice from the right, the CPU's navy dice from the left), tumble and collide until they stop in the attacker's column, and the face that lands on top shows the rolled value. They cast shadows, plus a contact shadow on Performance graphics.
-  - The first attack waits until every die has settled (the volley's simulated settle time, about 1.1–1.6 s), and once a die lands its rolled number pops up as large text above it (the top face's number also glows gold).
+  - Attack d20s are real numbered 3D dice rolled with rigid-body physics (Rapier, @dimforge/rapier3d-compat, loaded lazily in its own chunk; src/board/physicsDice.ts, src/render/d20Mesh.ts). They are thrown in from the attacker's side (your crimson dice from the right, the CPU's navy dice from the left), and tumble to a stop in the attacker's column, and the face that lands on top shows the rolled value. They cast shadows, plus a contact shadow on Performance graphics.
+  - The first attack waits until every die has settled (the volley's simulated settle time, about 1–1.4 s), and once a die lands its rolled number pops up as large text above it (the top face's number also glows gold).
   - The opening coin flip happens in the tray: the coin rests, tosses up through several flips and lands gold (you) or red (CPU) side up, then disappears.
   - CPU dice throws follow the CPU 1×/2×/3× speed. Reduced Motion skips the throw and toss and shows only the landed die or coin.
 
@@ -63,6 +63,10 @@
   - A natural 1 is now a **FUMBLE** (0 damage), replacing the old glancing half-damage roll. Crits and normal hits are unchanged.
   - A miss is not a Hit: on-hit riders, finishers, Bunker Busting, Disruptive Precision weapon strikes, and bar-ignoring abilities (e.g. Anvil) only trigger on normal hits and crits.
 - Card text aligned with the Set 1 sheet: Target Designation reads "destroy or eliminate" (matching its rule), Subzero Marksman's ability renamed "Echo Target Acquired", Shadow Hack now reads "Disturb 1 card from your opponent's Deck" (same effect).
+
+#### Fixed
+- Replen/Commit Set accepts materials whose levels add up to **more** than the Hero's level, as long as every material is needed (e.g. two Level 2 Heroes for a Level 3). Before, the levels had to add up to exactly the Hero's level. Adding a spare material (2+2+2, or 3+1, for a Level 3) is still refused.
+- Tray dice now come to rest by their attacker's column (within about 0.25) instead of bunching in a corner. Dice no longer knock into each other, start clear of the side glass, and don't slow down in flight. The felt soaks up their speed on landing, and longer throws lob higher. A die could also escape through the glass and fall out of the world; the glass is now taller and thicker and dice use continuous collision detection. Each die's aim is searched on its own (step, then bisect) until it rests on its column.
 
 ## [0.10.3] — Side-agnostic combat hooks
 
