@@ -1,4 +1,5 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
+import { planVolley } from './dicePhysics';
 import type { Card, CardId, CardType, DeckId, DeckHold, DiceState, Difficulty, FieldHold, GameState, HandTarget, OppBSlotId, OppCSlotId, OppSlotId, PileSource, Phase, RollOutcome, RollResult, SlotId, SpellMemo, Vec3 } from './types';
 import { createFxQueue, type FxQueue } from './fxQueue';
 import { playerInputLocked } from './inputLock';
@@ -116,7 +117,8 @@ export const DRAW_PHASE_DWELL_MS = 900;
 
 /** Faces on the battle die. */
 export const DICE_SIDES = 20;
-/** How long (ms) the Resolution volley's D20s tumble before they settle. */
+/** Fallback tumble time (ms) for a Resolution volley when no physics planner
+ * is registered (headless); with physics dice the volley's real settle time is used. */
 export const DICE_ROLL_MS = 800;
 /** Beat (ms) on the settled volley before the first attack strikes. */
 export const DICE_HOLD_MS = 600;
@@ -1044,14 +1046,16 @@ export function createGameStore(
         const dice = (rolling: boolean) =>
           Object.fromEntries(sources.map((src) => [src, { value: values[src], rolling }])) as Record<string, DiceState>;
         const live = () => (side === 'player' ? get().phase === 'resolution' : oppActive());
+        // Physics dice report how long they tumble; strike only once all have settled.
+        const settleMs = planVolley(side, values) ?? DICE_ROLL_MS;
         set((s) => ({ [key]: dice(true), lastRolls: { ...s.lastRolls, ...values } }) as Partial<GameState>);
         setTimeout(() => {
           if (!live()) return;
           set({ [key]: dice(false) } as Partial<GameState>);
-        }, DICE_ROLL_MS);
+        }, settleMs);
         setTimeout(() => {
           if (live()) then();
-        }, DICE_ROLL_MS + DICE_HOLD_MS);
+        }, settleMs + DICE_HOLD_MS);
       };
 
       /**

@@ -64,6 +64,7 @@ The layout above is the Phase-2 baseline; the layered spine is unchanged, but th
 ```text
 state\
   shuffle.ts                   # (P3) pure Fisher-Yates shuffleArray with injectable RNG
+  dicePhysics.ts               # volley-planner bridge: the renderer simulates a volley and returns its settle ms
   diceRules.ts                 # (P5) pure D20 → GLANCING/HIT/MISS/CRITICAL bands from effective ACC (+ auto-crit)
   combatStats.ts               # (P5) pure effective HP/DMG/ACC = base + folded C-card buffs (P6 opponentEffectiveStats, P7 shared both sides)
   gameStore.ts                 # (P3–P7) grew: graveyard/replen piles, pile-search, shuffle, phase state machine,
@@ -75,12 +76,18 @@ state\
   types.ts                     # gained: graveyard/replen, phase/turn, combat stats (optional, A-only),
                                #   level?/commander?, PendingTribute, targeting + roll state,
                                #   (P7) opponentDeck/Hand/Replen + opponentBBoard/opponentCBoard, oppAttackTargets, oppSummon
+board\
+  diceTray.ts                  # dice-tray layout, attacker columns, coin toss curve
+  physicsDice.ts               # Rapier (lazy wasm) headless volley sim + d20 face labelling (top face shows the store's roll)
 cards\
   cardTheme.ts                 # (P3) TYPE_ACCENT / TYPE_LABEL / RARITY_COLOR shared card theming
 render\                        # (P3–P7) presentational R3F views, all state-driven
   AZoneStats.tsx / StatOverlay.tsx   # floating HP-bar / DMG / ACC plates over A columns (P3, redesigned P6)
   SummonRipple.tsx             # (P3) summon-reveal showcase pop + gold ripple
-  ResolutionDice.tsx           # (P4/P5) in-scene D20 tumble over each attacker
+  ResolutionDice.tsx           # (P4/P5) in-scene D20 tumble over each attacker — superseded by DiceTray.tsx
+  DiceTray.tsx                 # wooden/felt dice tray between the fields: physics d20 volley playback (top-face glow)
+                               #   + opening coin toss; registers the store's volley planner
+  d20Mesh.ts                   # numbered d20 geometry (per-face UVs into a 1–20 atlas) + glow overlay atlas
   OutcomePopups.tsx / DamagePopups.tsx  # (P5) HIT/MISS/CRIT + damage number pop-ups
   DestructionFx.tsx            # (P5) red-slash death FX + travel to graveyard
   TargetingArrows.tsx          # (P5) rubber-band aim arrows to the cursor / locked targets

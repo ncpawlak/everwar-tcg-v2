@@ -1,20 +1,18 @@
-import { useFrame, useThree } from '@react-three/fiber';
-import { Billboard, Edges, Text } from '@react-three/drei';
+import { useFrame } from '@react-three/fiber';
+import { Edges } from '@react-three/drei';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Group, IcosahedronGeometry, Mesh, MeshBasicMaterial, Quaternion, Vector3 } from 'three';
+import { AdditiveBlending, BufferGeometry, Group, Mesh, MeshBasicMaterial } from 'three';
 import { useGameStore } from '../state/useGameStore';
 import { useCpuSpeed } from '../state/cpuSpeed';
 import { useFxSettings } from '../fx/fxSettings';
-import { COIN_FLIP_SPIN_MS, DICE_ROLL_MS } from '../state/gameStore';
+import { COIN_FLIP_SPIN_MS } from '../state/gameStore';
+import { registerVolleyPlanner } from '../state/dicePhysics';
 import { BOARD_Y } from '../board/boardConfig';
 import {
   DICE_TRAY,
   DIE_REST_Y,
   attackerColumnX,
   coinPose,
-  throwPosition,
-  throwStart,
-  trayLandingSpot,
   type TraySide,
 } from '../board/diceTray';
 import {
@@ -24,27 +22,26 @@ import {
   getRedCoinTexture,
   getWoodTexture,
 } from './diceTrayTextures';
-import type { DiceState, OppSlotId, SlotId, Vec3 } from '../state/types';
+import type { DiceState, OppSlotId, SlotId } from '../state/types';
+import { SIM_HZ, labelsForTop, loadRapier, restingTop, simulateVolley, type DieTrack, type Rapier } from '../board/physicsDice';
+import { d20FaceGeometry, d20Geometry, getDieAtlas, getGlowAtlas } from './d20Mesh';
 
 /**
  * The dice tray between the two fields (see board/diceTray.ts for geometry and
  * motion curves). Resolution dice are thrown in from the attacker's screen edge
  * and land in the attacker's column; the opening coin flip tosses here too.
- * Driven by `resolutionRolls` / `oppResolutionRolls` and `coinFlip` — the store
- * timers are unchanged, the throw just fills the roll window.
+ * Driven by `resolutionRolls` / `oppResolutionRolls` and `coinFlip`. The dice are
+ * Rapier rigid bodies; the store waits for the simulated volley to settle.
  */
 export function DiceTray() {
+  useVolleyPlanner();
   const rolls = useGameStore((s) => s.resolutionRolls);
   const oppRolls = useGameStore((s) => s.oppResolutionRolls);
   return (
     <>
       <TrayBody />
-      {(Object.keys(rolls) as SlotId[]).map((slot) => (
-        <TrayDie key={slot} side="player" slot={slot} state={rolls[slot]} />
-      ))}
-      {(Object.keys(oppRolls) as OppSlotId[]).map((slot) => (
-        <TrayDie key={`opp-${slot}`} side="opponent" slot={slot} state={oppRolls[slot]} />
-      ))}
+      <PhysicsVolley side="player" rolls={rolls} />
+      <PhysicsVolley side="opponent" rolls={oppRolls} />
       <TrayCoin />
     </>
   );
@@ -109,139 +106,193 @@ function placeShadow(m: Mesh | null, x: number, z: number, height: number, baseO
   (m.material as MeshBasicMaterial).opacity = baseOpacity * (1 - Math.min(height / 1.6, 0.75));
 }
 
-const DIE_GEOMETRY = new IcosahedronGeometry(DICE_TRAY.dieRadius, 0);
 const DIE_COLORS: Record<TraySide, string> = { player: '#7a2230', opponent: '#22405a' };
-const UP = new Vector3(0, 1, 0);
+/** How long (ms) the landed top face's number takes to glow up. */
+const GLOW_FADE_MS = 260;
 
-/** Rotation that turns the face nearest `dir` (from `q`) to point along `dir`. */
-function faceToward(q: Quaternion, dir: Vector3): Quaternion {
-  const pos = DIE_GEOMETRY.attributes.position;
-  const a = new Vector3();
-  const b = new Vector3();
-  const c = new Vector3();
-  const n = new Vector3();
-  const best = new Vector3();
-  let bestDot = -Infinity;
-  for (let i = 0; i < pos.count; i += 3) {
-    a.fromBufferAttribute(pos, i);
-    b.fromBufferAttribute(pos, i + 1);
-    c.fromBufferAttribute(pos, i + 2);
-    n.crossVectors(b.sub(a), c.sub(a)).normalize().applyQuaternion(q);
-    const d = n.dot(dir);
-    if (d > bestDot) {
-      bestDot = d;
-      best.copy(n);
-    }
-  }
-  return new Quaternion().setFromUnitVectors(best, dir).multiply(q.clone());
+interface PlayedDie {
+  slot: string;
+  track: DieTrack;
+  geometry: BufferGeometry;
+  /** The resting top face alone, for the landed number glow. */
+  glow: BufferGeometry;
 }
 
-interface Throw {
-  start: Vec3;
-  end: Vec3;
-  t0: number;
+interface Volley {
+  dice: PlayedDie[];
+  /** Real time (ms at 1× speed) until every die has come to rest. */
   durationMs: number;
 }
 
-function TrayDie({ side, slot, state }: { side: TraySide; slot: SlotId | OppSlotId; state: DiceState }) {
-  const groupRef = useRef<Group>(null);
-  const meshRef = useRef<Mesh>(null);
-  const shadowRef = useRef<Mesh>(null);
-  const throwRef = useRef<Throw | null>(null);
-  const settleRef = useRef<Quaternion | null>(null);
-  const wasRolling = useRef(false);
-  const { camera } = useThree();
-  const reduced = useFxSettings((s) => s.reducedMotion);
-  const rolling = state.rolling;
-  // The die whose attack is striking right now glows so the volley reads in order.
-  const active = useGameStore((s) => s.activeAttacker === slot) && !rolling;
-  const [display, setDisplay] = useState<number | null>(rolling ? null : state.value);
+let rapier: Rapier | null = null;
+/** Volleys simulated by the store's planner, waiting for their render to pick them up. */
+const pendingVolleys: Partial<Record<TraySide, Volley>> = {};
 
-  // Every new roll (rising edge of `rolling`) gets a fresh landing spot + throw.
-  if ((rolling && !wasRolling.current) || !throwRef.current) {
-    const end = trayLandingSpot(attackerColumnX(side, slot));
-    const pace = side === 'opponent' ? Math.max(1, useCpuSpeed.getState().speed) : 1;
-    throwRef.current = { start: throwStart(side, end), end, t0: performance.now(), durationMs: DICE_ROLL_MS / pace };
-    settleRef.current = null;
-  }
-  wasRolling.current = rolling;
-
-  // Cycle the shown number while in the air (blank under Reduced Motion);
-  // lock to the real value once it lands.
-  useEffect(() => {
-    if (!rolling) {
-      setDisplay(state.value);
-      return;
-    }
-    if (reduced) {
-      setDisplay(null);
-      return;
-    }
-    const id = window.setInterval(() => setDisplay(1 + Math.floor(Math.random() * 20)), 70);
-    return () => window.clearInterval(id);
-  }, [rolling, reduced, state.value]);
-
-  useFrame((_, delta) => {
-    const g = groupRef.current;
-    const m = meshRef.current;
-    const th = throwRef.current;
-    if (!g || !m || !th) return;
-    const t = !rolling || reduced ? 1 : (performance.now() - th.t0) / th.durationMs;
-    const [x, y, z] = throwPosition(t, th.start, th.end);
-    g.position.set(x, y, z);
-    placeShadow(shadowRef.current, x, z, y - DIE_REST_Y);
-    if (t < 1) {
-      const spin = 1 - Math.min(t, 1) * 0.7;
-      m.rotation.x += 9 * spin * delta;
-      m.rotation.y += 12 * spin * delta;
-      m.rotation.z += 6.5 * spin * delta;
-      return;
-    }
-    if (!settleRef.current) {
-      // Rest on a face, tipped a little toward the camera so the number reads.
-      const dir = camera.position.clone().sub(g.position).normalize().lerp(UP, 0.45).normalize();
-      settleRef.current = faceToward(m.quaternion, dir);
-      if (reduced) m.quaternion.copy(settleRef.current);
-    }
-    m.quaternion.slerp(settleRef.current, 1 - Math.pow(0.0002, delta));
+/**
+ * Simulate one side's whole volley headless (board/physicsDice.ts) and relabel
+ * each die so its resting top face shows the store's value.
+ */
+function buildVolley(R: Rapier, side: TraySide, values: Record<string, number>): Volley {
+  const slots = Object.keys(values);
+  const tracks = simulateVolley(
+    R,
+    side,
+    slots.map((s) => ({ id: s, columnX: attackerColumnX(side, s as SlotId | OppSlotId) })),
+  );
+  const dice = slots.map((slot, i) => {
+    const top = restingTop(tracks[i]);
+    const geometry = d20Geometry(DICE_TRAY.dieRadius, labelsForTop(top, values[slot]));
+    return { slot, track: tracks[i], geometry, glow: d20FaceGeometry(geometry, top) };
   });
+  const frames = Math.max(1, ...tracks.map((t) => t.count));
+  return { dice, durationMs: (frames / SIM_HZ) * 1000 };
+}
 
-  const end = throwRef.current.end;
+function disposeVolley(v: Volley | null | undefined) {
+  v?.dice.forEach((d) => {
+    d.geometry.dispose();
+    d.glow.dispose();
+  });
+}
+
+/**
+ * Hand the store a planner: when it throws a volley it gets back the real
+ * settle time, so the first strike waits until every die is at rest.
+ */
+function useVolleyPlanner() {
+  useEffect(() => {
+    let alive = true;
+    void loadRapier().then((R) => {
+      if (alive) rapier = R;
+    });
+    registerVolleyPlanner((side, values) => {
+      if (!rapier) return null;
+      disposeVolley(pendingVolleys[side]);
+      const v = buildVolley(rapier, side, values);
+      pendingVolleys[side] = v;
+      return v.durationMs;
+    });
+    return () => {
+      alive = false;
+      registerVolleyPlanner(null);
+    };
+  }, []);
+}
+
+/**
+ * One side's physics volley. On the rising edge of `rolling` it plays back the
+ * volley the planner simulated (or, if physics wasn't ready yet, simulates one
+ * now once Rapier has loaded).
+ */
+function PhysicsVolley({ side, rolls }: { side: TraySide; rolls: Record<string, DiceState> }) {
+  const anyRolling = Object.values(rolls).some((r) => r.rolling);
+  const empty = Object.keys(rolls).length === 0;
+  const [volley, setVolley] = useState<{ v: Volley; t0: number } | null>(null);
+  const was = useRef(false);
+  const rollsRef = useRef(rolls);
+  rollsRef.current = rolls;
+
+  useEffect(() => {
+    const rising = anyRolling && !was.current;
+    was.current = anyRolling;
+    if (!rising) return;
+    const values = Object.fromEntries(Object.entries(rollsRef.current).map(([k, r]) => [k, r.value]));
+    const planned = pendingVolleys[side];
+    delete pendingVolleys[side];
+    if (planned && planned.dice.every((d) => values[d.slot] !== undefined) && planned.dice.length === Object.keys(values).length) {
+      setVolley({ v: planned, t0: performance.now() });
+      return;
+    }
+    disposeVolley(planned);
+    let cancelled = false;
+    void loadRapier().then((R) => {
+      if (!cancelled) setVolley({ v: buildVolley(R, side, values), t0: performance.now() });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [anyRolling, side]);
+
+  useEffect(() => {
+    if (empty) setVolley(null);
+  }, [empty]);
+  useEffect(() => () => disposeVolley(volley?.v), [volley]);
+
+  if (!volley || empty) return null;
   return (
     <>
-      <group ref={groupRef} position={reduced || !rolling ? end : throwRef.current.start}>
-        <mesh ref={meshRef} geometry={DIE_GEOMETRY} castShadow>
-          <meshStandardMaterial
-            color={DIE_COLORS[side]}
-            emissive={active ? '#e7b84a' : '#000000'}
-            emissiveIntensity={active ? 0.55 : 0}
-            flatShading
-            metalness={0.35}
-            roughness={0.45}
-          />
-          <Edges threshold={12} color="#e7c874" />
-        </mesh>
-        {display !== null ? (
-          <Billboard>
-            <Text
-              position={[0, 0, DICE_TRAY.dieRadius + 0.06]}
-              fontSize={DICE_TRAY.dieRadius * 0.95}
-              color={rolling ? '#f5e6c8' : active ? '#ffe9a8' : '#ffffff'}
-              anchorX="center"
-              anchorY="middle"
-              outlineWidth={0.02}
-              outlineColor="#05080b"
-            >
-              {String(display)}
-            </Text>
-          </Billboard>
-        ) : null}
-      </group>
-      <BlobShadow size={DICE_TRAY.dieRadius * 2.4} shadowRef={shadowRef} />
+      {volley.v.dice.map((d) => (
+        <PhysicsDie key={d.slot} side={side} die={d} t0={volley.t0} />
+      ))}
     </>
   );
 }
 
+function PhysicsDie({ side, die, t0 }: { side: TraySide; die: PlayedDie; t0: number }) {
+  const meshRef = useRef<Mesh>(null);
+  const shadowRef = useRef<Mesh>(null);
+  const glowRef = useRef<Mesh>(null);
+  const landedAt = useRef<number | null>(null);
+  const reduced = useFxSettings((s) => s.reducedMotion);
+  const active = useGameStore((s) => s.activeAttacker === die.slot);
+  const atlas = getDieAtlas(side);
+  const glowMap = getGlowAtlas();
+
+  useFrame(() => {
+    const m = meshRef.current;
+    if (!m) return;
+    const { frames, count } = die.track;
+    const now = performance.now();
+    const pace = side === 'opponent' ? Math.max(1, useCpuSpeed.getState().speed) : 1;
+    const i = reduced ? count - 1 : Math.min(count - 1, Math.floor(((now - t0) / 1000) * SIM_HZ * pace));
+    const o = i * 7;
+    m.position.set(frames[o], frames[o + 1], frames[o + 2]);
+    m.quaternion.set(frames[o + 3], frames[o + 4], frames[o + 5], frames[o + 6]);
+    placeShadow(shadowRef.current, frames[o], frames[o + 2], frames[o + 1] - DIE_REST_Y);
+    // Once the die is at rest, its top number glows up (instantly under Reduced Motion).
+    const g = glowRef.current;
+    if (!g) return;
+    if (i < count - 1) {
+      landedAt.current = null;
+      g.visible = false;
+      return;
+    }
+    landedAt.current ??= now;
+    const k = reduced ? 1 : Math.min(1, (now - landedAt.current) / (GLOW_FADE_MS / pace));
+    g.visible = true;
+    (g.material as MeshBasicMaterial).opacity = k * (active ? 1 : 0.85);
+  });
+
+  return (
+    <>
+      <mesh ref={meshRef} geometry={die.geometry} castShadow>
+        <meshStandardMaterial
+          map={atlas}
+          color={atlas ? '#ffffff' : DIE_COLORS[side]}
+          emissive={active ? '#e7b84a' : '#000000'}
+          emissiveIntensity={active ? 0.07 : 0}
+          flatShading
+          metalness={0.25}
+          roughness={0.4}
+        />
+        <Edges threshold={12} color={active ? '#ffe9a8' : '#c9a24a'} />
+        {glowMap ? (
+          <mesh ref={glowRef} geometry={die.glow} visible={false} renderOrder={2}>
+            <meshBasicMaterial
+              map={glowMap}
+              transparent
+              opacity={0}
+              blending={AdditiveBlending}
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </mesh>
+        ) : null}
+      </mesh>
+      <BlobShadow size={DICE_TRAY.dieRadius * 2.4} shadowRef={shadowRef} />
+    </>
+  );
+}
 const COIN_RADIUS = 0.34;
 const COIN_THICKNESS = 0.04;
 const COIN_REST_Y = FELT_Y + COIN_THICKNESS / 2;

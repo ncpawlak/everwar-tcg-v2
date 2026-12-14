@@ -46,7 +46,8 @@
   - Hero abilities: Holo-Target (turn-long ACC mark), Unconfirmed Kill (auto re-Set on first discard), Forward Intel (sequential deck-top reorder modal).
 - Parse-coverage ratchet lowered to 20 unimplemented lines.
 - **Dice tray** (`src/render/DiceTray.tsx`, `src/board/diceTray.ts`): a wooden, felt-floored tray now sits between the two fields.
-  - Attack d20s are thrown in from the attacker's side (your crimson dice from the right, the CPU's navy dice from the left), bounce and settle at a random spot in the attacker's column, with the rolled number facing up. They cast shadows, plus a contact shadow on Performance graphics.
+  - Attack d20s are real numbered 3D dice rolled with rigid-body physics (Rapier, @dimforge/rapier3d-compat, loaded lazily in its own chunk; src/board/physicsDice.ts, src/render/d20Mesh.ts). They are thrown in from the attacker's side (your crimson dice from the right, the CPU's navy dice from the left), tumble and collide until they stop in the attacker's column, and the face that lands on top shows the rolled value. They cast shadows, plus a contact shadow on Performance graphics.
+  - The first attack waits until every die has settled (the volley's simulated settle time, about 1.1–1.6 s), and the landed top face's number glows gold.
   - The opening coin flip happens in the tray: the coin rests, tosses up through several flips and lands gold (you) or red (CPU) side up, then disappears.
   - CPU dice throws follow the CPU 1×/2×/3× speed. Reduced Motion skips the throw and toss and shows only the landed die or coin.
 
@@ -56,6 +57,7 @@
 - The coin flip no longer covers the board with a full-screen overlay; only a "Coin flip — who goes first?" / "You go first!" banner remains.
 - The coin flip is faster: COIN_FLIP_SPIN_MS 1800 → 1000 ms and COIN_FLIP_RESULT_MS 1300 → 900 ms.
 - In Resolution, all attackers' dice are now rolled together into the tray, for you and the CPU. Attacks still strike one at a time using those rolls, with the striking attacker's die glowing gold. The dice stay in the tray until Resolution ends, and there is no separate roll between attacks.
+- Dice in the tray are larger (radius 0.23 → 0.3) so their numbers read from the default camera.
 - Reduced dice swing: a miss (roll above the ACC threshold) now deals **half damage** instead of 0, so attacks almost always chip in. Flat Armor still subtracts from miss damage.
   - An Armor Bar absorbs a miss completely and is **not** broken by it.
   - A natural 1 is now a **FUMBLE** (0 damage), replacing the old glancing half-damage roll. Crits and normal hits are unchanged.

@@ -5,6 +5,7 @@ import type { GameState, Card, OppSlotId } from './types';
 import { effectiveStats } from './combatStats';
 import { heroCanAttack, opponentEffectiveStats } from './combatStats';
 import { counterAbility } from '../abilities/counters';
+import { registerVolleyPlanner } from './dicePhysics';
 
 /** Build a store with a deterministic hand (cards removed from the deck). */
 function storeWithHand(hand: GameState['cardsById'][string]['id'][]) {
@@ -2266,6 +2267,42 @@ describe('P8 combat triggers (S6, v3 wording)', () => {
       expect(store.getState().currentHp['opp-O2']).toBe(240); // A2's 60 landed on resume
     } finally {
       rnd.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Resolution volley with physics dice', () => {
+  it('waits for the planner-reported settle time before the first strike', () => {
+    vi.useFakeTimers();
+    const seen: Array<[string, Record<string, number>]> = [];
+    registerVolleyPlanner((side, values) => {
+      seen.push([side, values]);
+      return 1500;
+    });
+    try {
+      const base = createInitialState();
+      const store = createGameStore({
+        ...base,
+        phase: 'battle',
+        board: { ...base.board, A1: 'card-hero-6', A2: 'card-hero-7' },
+        attackTargets: { A1: 'O1', A2: 'O1' },
+        ...withOpponent(base, 'O1'),
+      });
+      store.getState().advancePhase();
+      vi.advanceTimersByTime(RESOLUTION_ROLL_DELAY_MS);
+      const rolls = store.getState().resolutionRolls;
+      expect(seen).toEqual([['player', { A1: rolls.A1.value, A2: rolls.A2.value }]]);
+      vi.advanceTimersByTime(1499);
+      expect(store.getState().resolutionRolls.A1.rolling).toBe(true); // still tumbling past DICE_ROLL_MS
+      vi.advanceTimersByTime(1);
+      expect(store.getState().resolutionRolls.A1.rolling).toBe(false);
+      vi.advanceTimersByTime(DICE_HOLD_MS - 1);
+      expect(store.getState().outcomePopups).toEqual({});
+      vi.advanceTimersByTime(1);
+      expect(Object.keys(store.getState().outcomePopups)).toEqual(['A1']);
+    } finally {
+      registerVolleyPlanner(null);
       vi.useRealTimers();
     }
   });
